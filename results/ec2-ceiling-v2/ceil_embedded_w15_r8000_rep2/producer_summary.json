@@ -1,0 +1,15 @@
+{
+  "run_id": "ceil_embedded_w15_r8000_rep2",
+  "mode": "rate",
+  "target_rate": 8000.0,
+  "compress": null,
+  "planned": 960001,
+  "sent": 960001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 120.001179751,
+  "achieved_rate": 7999.929683957962,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

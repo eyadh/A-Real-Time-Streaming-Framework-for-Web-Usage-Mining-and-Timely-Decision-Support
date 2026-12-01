@@ -1,0 +1,16 @@
+{
+  "run_id": "ses_event_embedded_w0_r100_rep3",
+  "mode": "rate",
+  "target_rate": 100.0,
+  "compress": null,
+  "planned": 24001,
+  "dataset_passes": 1.0,
+  "sent": 24001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 240.000966909,
+  "achieved_rate": 100.00376377275323,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

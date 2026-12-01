@@ -1,0 +1,208 @@
+{
+  "run_id": "ckc_filesystem_external_w15_r3000_rep1",
+  "reportable": true,
+  "config": {
+    "processor": "flink",
+    "variant": "external",
+    "window_s": 15,
+    "rate": 3000,
+    "mode": "rate",
+    "parallelism": 1,
+    "checkpoint_ms": 30000,
+    "git_sha": "2963eb0",
+    "campaign": "20261125T201404Z-ckpt-check",
+    "features": "window",
+    "loop": "0",
+    "brokers": 1,
+    "fault": "",
+    "duration_s": 120,
+    "checkpoint_storage": "filesystem"
+  },
+  "cm_version": "cm-v1",
+  "counts": {
+    "decisions_total": 102922,
+    "warmup_excluded": 25610,
+    "join_failures": 0,
+    "negative_stage_records": 0,
+    "s2_clamped_records": 9773,
+    "duplicate_decisions": 0,
+    "analysed": 77312
+  },
+  "latency_ms": {
+    "s1_ingest": {
+      "n": 77312,
+      "mean_ms": 3.6640835305903354,
+      "min_ms": 0.23415899999999998,
+      "max_ms": 10.345302,
+      "p50_ms": 3.6864679999999996,
+      "p90_ms": 5.891448000000001,
+      "p95_ms": 6.0109949,
+      "p99_ms": 6.400839879999987,
+      "p99.9_ms": 7.0074356700000004
+    },
+    "s2_transport_in": {
+      "n": 77312,
+      "mean_ms": 23.556534186258283,
+      "min_ms": 0.0,
+      "max_ms": 904.126727,
+      "p50_ms": 0.26082249999999996,
+      "p90_ms": 0.7450712000000002,
+      "p95_ms": 128.7659932499999,
+      "p99_ms": 657.11577453,
+      "p99.9_ms": 814.0406546290021
+    },
+    "s3_structural": {
+      "n": 77312,
+      "mean_ms": 8015.008015193307,
+      "min_ms": 16.067918,
+      "max_ms": 16129.28415,
+      "p50_ms": 8018.609774999999,
+      "p90_ms": 14371.508059,
+      "p95_ms": 14819.34196855,
+      "p99_ms": 15890.42013528,
+      "p99.9_ms": 16090.670504665048
+    },
+    "s4_aggregate": {
+      "n": 77312,
+      "mean_ms": 0.024018527680049664,
+      "min_ms": 0.010263,
+      "max_ms": 1.1554499999999999,
+      "p50_ms": 0.018994,
+      "p90_ms": 0.037644,
+      "p95_ms": 0.049002799999999985,
+      "p99_ms": 0.08797937999999997,
+      "p99.9_ms": 0.2063986530000062
+    },
+    "s5_transport_ml": {
+      "n": 77312,
+      "mean_ms": 404.89412826067104,
+      "min_ms": 0.906723,
+      "max_ms": 944.711047,
+      "p50_ms": 402.822051,
+      "p90_ms": 760.3903268000003,
+      "p95_ms": 825.8270756499999,
+      "p99_ms": 893.18130291,
+      "p99.9_ms": 938.650714317001
+    },
+    "s6_inference": {
+      "n": 77312,
+      "mean_ms": 0.11931239755794702,
+      "min_ms": 0.08996,
+      "max_ms": 0.784056,
+      "p50_ms": 0.10872,
+      "p90_ms": 0.14843080000000008,
+      "p95_ms": 0.16732074999999996,
+      "p99_ms": 0.24022222999999993,
+      "p99.9_ms": 0.44098653000001004
+    },
+    "s7_decide_emit": {
+      "n": 77312,
+      "mean_ms": 0.0013131957652110927,
+      "min_ms": 0.0010249999999999999,
+      "max_ms": 0.022475,
+      "p50_ms": 0.001249,
+      "p90_ms": 0.001586,
+      "p95_ms": 0.001747449999999997,
+      "p99_ms": 0.0020009999999999997,
+      "p99.9_ms": 0.0026869999999999997
+    },
+    "s8_transport_out": {
+      "n": 77312,
+      "mean_ms": 1.6593711264098714,
+      "min_ms": 0.150588,
+      "max_ms": 6.036854,
+      "p50_ms": 1.7305875,
+      "p90_ms": 2.5942551,
+      "p95_ms": 2.7853310499999995,
+      "p99_ms": 3.14905935,
+      "p99.9_ms": 3.71993664000001
+    },
+    "s3_structural_last": {
+      "n": 77312,
+      "mean_ms": 7990.185460669081,
+      "min_ms": 16.067918,
+      "max_ms": 16129.148082,
+      "p50_ms": 7992.487023,
+      "p90_ms": 14354.273266100003,
+      "p95_ms": 14813.29588375,
+      "p99_ms": 15869.87562097,
+      "p99.9_ms": 16068.798808741003
+    },
+    "e2e_worst": {
+      "n": 77312,
+      "mean_ms": 8448.92677641824,
+      "min_ms": 23.289296,
+      "max_ms": 17065.700719,
+      "p50_ms": 8420.282585,
+      "p90_ms": 15166.069651500002,
+      "p95_ms": 15995.39147605,
+      "p99_ms": 16751.26413836,
+      "p99.9_ms": 16971.286503613017
+    },
+    "e2e_best": {
+      "n": 77312,
+      "mean_ms": 8424.073245951287,
+      "min_ms": 23.289296,
+      "max_ms": 17064.700698,
+      "p50_ms": 8397.5142855,
+      "p90_ms": 15143.2375428,
+      "p95_ms": 15970.803149799998,
+      "p99_ms": 16723.688804629997,
+      "p99.9_ms": 16940.961181215003
+    },
+    "processing_only": {
+      "n": 77312,
+      "mean_ms": 433.9187612249327,
+      "min_ms": 3.605453999999998,
+      "max_ms": 1740.803488999998,
+      "p50_ms": 408.3895875000003,
+      "p90_ms": 786.7208291000001,
+      "p95_ms": 941.7071840000008,
+      "p99_ms": 1474.68005218,
+      "p99.9_ms": 1667.046828824011
+    }
+  },
+  "actions": {
+    "no_action": 53249,
+    "help_popup": 23918,
+    "high_intent_nudge": 134,
+    "fast_checkout_offer": 11
+  },
+  "drift": {
+    "windows_with_drift": 0,
+    "final_detection_count": 1
+  },
+  "model": {
+    "prequential_auc": 0.9198165081632077,
+    "positive_rate": 0.03011175496688742
+  },
+  "invariants": {
+    "stage_sum_vs_e2e_max_abs_resid_ms": 7.275957614183426e-12,
+    "stage_sum_reconstructs_e2e": true
+  },
+  "dataset": {
+    "source": "RetailRocket ecommerce-dataset events.csv",
+    "raw_events": 2756101,
+    "raw_sessions": 1761675,
+    "retained_events": 1307069,
+    "retained_sessions": 380681,
+    "converting_sessions": 11663,
+    "conversion_rate": 0.030637200175475002,
+    "median_session_len": 2.0,
+    "p95_session_len": 8.0,
+    "event_type_counts": {
+      "view": 1247871,
+      "addtocart": 59198
+    },
+    "repeat_view_rate": 0.2483074726735926,
+    "ts_span_ms": [
+      1430622004384,
+      1442545187788
+    ],
+    "session_timeout_s": 1800,
+    "min_session_events": 2,
+    "max_sessions": 0,
+    "sha256": "02c0e55369225ec9d274dd4dd6f0780aca6f6411bc36859f0b70e9219300b6bc",
+    "labels_sha256": "32769aecf7a7943c5cebce513569f5b03b31a108fddc538cee558df80b1a3d40"
+  }
+}

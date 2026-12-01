@@ -1,0 +1,16 @@
+{
+  "run_id": "cap_external_w15_r5000_rep1",
+  "mode": "rate",
+  "target_rate": 5000.0,
+  "compress": null,
+  "planned": 3000000,
+  "dataset_passes": 2.295211652942576,
+  "sent": 3000000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 600.000197932,
+  "achieved_rate": 4999.998350567211,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

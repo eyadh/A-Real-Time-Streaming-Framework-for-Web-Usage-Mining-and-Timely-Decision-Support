@@ -1,0 +1,16 @@
+{
+  "run_id": "clu_p4_r10000_rep2",
+  "mode": "rate",
+  "target_rate": 10000.0,
+  "compress": null,
+  "planned": 6000000,
+  "dataset_passes": 4.590423305885152,
+  "sent": 6000000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 600.000867689,
+  "achieved_rate": 9999.985538537581,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

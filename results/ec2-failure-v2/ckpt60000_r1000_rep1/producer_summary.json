@@ -1,0 +1,15 @@
+{
+  "run_id": "ckpt60000_r1000_rep1",
+  "mode": "rate",
+  "target_rate": 1000.0,
+  "compress": null,
+  "planned": 240001,
+  "sent": 240001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 240.000551556,
+  "achieved_rate": 1000.0018685123725,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

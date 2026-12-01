@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+exec > >(tee -a /var/log/rtbi-bootstrap.log) 2>&1
+echo "=== rtbi bootstrap $(date -u) ==="
+
+REGION="${region}"
+RESULTS_BUCKET="${results_bucket}"
+CAMPAIGN="${campaign}"
+REPEATS="${repeats}"
+DATASET_URI="${dataset_s3_uri}"
+REPO_URI="${repo_s3_uri}"
+MAX_SESSIONS="${max_sessions}"
+AUTO_SHUTDOWN="${auto_shutdown}"
+PAPER2_PREFIX="${paper2_data_s3_prefix}"
+# Results land under paper1/ for the Paper 1 campaigns and paper2/ for the sweep.
+S3_PREFIX=paper1; [ "$CAMPAIGN" = paper2 ] && S3_PREFIX=paper2
+
+export AWS_DEFAULT_REGION="$REGION"
+INSTANCE_ID=$(curl -sf -H "X-aws-ec2-metadata-token: $(curl -sf -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')" \
+  http://169.254.169.254/latest/meta-data/instance-id)
+
+# ---------------------------------------------------------------- safety rails
+# Two failure modes this guards against, both observed in practice on first runs:
+#   1. `set -e` aborts the bootstrap half way, nothing is uploaded, and the host bills
+#      indefinitely while looking idle.
+#   2. IAM role policies are eventually consistent, so the first s3 call after launch can
+#      return AccessDenied even though the policy exists.
+halt_host() {
+  if [ "$AUTO_SHUTDOWN" != "true" ]; then
+    echo "auto_shutdown=false; leaving host running"
+    return 0
+  fi
+  # Prefer the API call (clean, auditable); fall back to an OS halt, which needs no IAM
+  # because the instance is launched with instance_initiated_shutdown_behavior=stop.
+  aws ec2 stop-instances --region "$REGION" --instance-ids "$INSTANCE_ID" \
+    || { echo "stop-instances failed; halting from the OS instead"; shutdown -h now; }
+}
+
+on_failure() {
+  local rc=$?
+  echo "=== BOOTSTRAP FAILED rc=$rc at line $BASH_LINENO ==="
+  aws s3 cp /var/log/rtbi-bootstrap.log "s3://$RESULTS_BUCKET/$S3_PREFIX/bootstrap-FAILED.log" || true
+  printf '{"instance_id":"%s","campaign":"%s","stage":"bootstrap","rc":%s,"failed":"%s"}\n' \
+    "$INSTANCE_ID" "$CAMPAIGN" "$rc" "$(date -u +%FT%TZ)" > /tmp/status.json
+  aws s3 cp /tmp/status.json "s3://$RESULTS_BUCKET/$S3_PREFIX/status.json" || true
+  halt_host
+}
+trap on_failure ERR
+
+retry() {
+  local n=0
+  until "$@"; do
+    n=$((n + 1))
+    if [ "$n" -ge 8 ]; then
+      echo "giving up after $n attempts: $*"
+      return 1
+    fi
+    echo "attempt $n failed, retrying in $((n * 5))s: $*"
+    sleep $((n * 5))
+  done
+}
+
+dnf -y update
+# kernel-tools provides cpupower. Without it the governor pin below is a silent no-op and the
+# paper's "governor=performance" claim is false.
+dnf -y install docker git jq tar gzip amazon-cloudwatch-agent kernel-tools
+systemctl enable --now docker
+usermod -aG docker ec2-user
+
+DOCKER_COMPOSE_VERSION=v2.29.7
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+  "https://github.com/docker/compose/releases/download/$DOCKER_COMPOSE_VERSION/docker-compose-linux-x86_64"
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+docker compose version
+
+# No pip on the host: all Python runs in the images. A root `pip3 install pandas` here once
+# upgraded the system python-dateutil past what the RPM awscli accepts, so every `aws` call
+# died with ModuleNotFoundError and the bootstrap could not even upload its failure log.
+
+# ---------------------------------------------------------------- host tuning
+# These settings materially change tail latency. Record them; they belong in the paper's
+# experimental-setup section, and a reviewer who reproduces without them will get
+# different p99s and say so.
+#
+# NOTE ON cpufreq: virtualized EC2 instances expose no cpufreq sysfs at all -- the hypervisor
+# owns P-states. The governor pin therefore only takes effect on .metal instance types. Do not
+# write "governor pinned to performance" in the paper for a non-metal run; report
+# cpufreq_available from the fingerprint instead.
+if cpupower frequency-set -g performance 2>/dev/null; then
+  CPUFREQ_AVAILABLE=yes
+elif compgen -G "/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor" >/dev/null; then
+  for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    [ -w "$f" ] && echo performance > "$f" || true
+  done
+  CPUFREQ_AVAILABLE=yes
+else
+  CPUFREQ_AVAILABLE=no
+  echo "no cpufreq interface (expected on virtualized instance types; use .metal to control it)"
+fi
+sysctl -w net.core.rmem_max=134217728
+sysctl -w net.core.wmem_max=134217728
+sysctl -w net.ipv4.tcp_rmem="4096 87380 134217728"
+sysctl -w net.ipv4.tcp_wmem="4096 65536 134217728"
+sysctl -w net.core.somaxconn=65535
+sysctl -w vm.swappiness=1
+sysctl -w vm.max_map_count=262144
+systemctl stop chronyd 2>/dev/null || true   # single-host monotonic clock; NTP steps add noise
+
+{
+  echo "instance_id=$INSTANCE_ID"
+  echo "instance_type=$(curl -sf -H "X-aws-ec2-metadata-token: $(curl -sf -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')" http://169.254.169.254/latest/meta-data/instance-type)"
+  echo "kernel=$(uname -r)"
+  echo "nproc=$(nproc)"
+  echo "mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+  echo "docker=$(docker --version)"
+  echo "governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unavailable)"
+  echo "cpufreq_available=$CPUFREQ_AVAILABLE"
+  echo "tenancy=${tenancy}"   # from Terraform: IMDS has no tenancy endpoint
+  echo "bootstrap_utc=$(date -u +%FT%TZ)"
+} > /opt/host_fingerprint.txt
+
+# ---------------------------------------------------------------- payload
+mkdir -p /opt/rtbi /opt/rtbi/data/raw
+# First S3 call after launch: retried because the role policy is eventually consistent.
+retry aws s3 cp "$REPO_URI" /tmp/rtbi.tar.gz
+tar -xzf /tmp/rtbi.tar.gz -C /opt/rtbi --strip-components=1
+cp /opt/host_fingerprint.txt /opt/rtbi/
+
+retry aws s3 cp "$DATASET_URI" /opt/rtbi/data/raw/events.csv
+echo "dataset bytes: $(stat -c%s /opt/rtbi/data/raw/events.csv)"
+
+cd /opt/rtbi
+chown -R ec2-user:ec2-user /opt/rtbi
+
+# ---------------------------------------------------------------- build + prep
+# BOTH builds are required. A profile-less `docker compose build` skips jobmanager/taskmanager
+# (profiles: ["flink"]), so rtbi/flink:local would not exist and the first `up` of the Flink
+# profile would try to PULL it from Docker Hub and fail with "repository does not exist".
+sudo -u ec2-user docker compose build
+if [ "$CAMPAIGN" != paper2 ]; then
+  sudo -u ec2-user docker compose --profile flink build
+
+  # Fail fast and loudly if the Flink image is still missing: discovering this 40 minutes into
+  # the campaign costs a whole instance-hour.
+  sudo -u ec2-user docker image inspect rtbi/flink:local >/dev/null 2>&1 || {
+    echo "FATAL: rtbi/flink:local was not built; the Flink campaigns cannot run."; exit 1; }
+fi
+
+sudo -u ec2-user docker compose --profile offline run --rm prep \
+  python prep/prepare_retailrocket.py \
+    --events /data/raw/events.csv --out-dir /data/prepped --max-sessions "$MAX_SESSIONS"
+
+retry aws s3 cp /opt/rtbi/data/prepped/manifest.json \
+  "s3://$RESULTS_BUCKET/$S3_PREFIX/dataset_manifest.json"
+
+# Paper 2's second dataset is prepped locally (Kaggle login) and uploaded; the host only syncs it.
+if [ -n "$PAPER2_PREFIX" ]; then
+  mkdir -p /opt/rtbi/data/prepped_rees46
+  retry aws s3 sync "$PAPER2_PREFIX" /opt/rtbi/data/prepped_rees46/ --only-show-errors
+  ls -la /opt/rtbi/data/prepped_rees46/
+fi
+
+# ---------------------------------------------------------------- quiesce
+# run_campaign.sh refuses to start a reportable campaign when the 1-minute load average is
+# above nproc*0.2. The dnf update, the multi-image build and the pandas sessionization above
+# leave load far higher than that, so without this wait the campaign aborts seconds after
+# boot having produced nothing -- while still billing for the instance.
+echo "waiting for host load to settle before starting the campaign"
+for _ in $(seq 1 60); do
+  if awk -v n="$(nproc)" '{exit !($1 < n*0.15)}' /proc/loadavg; then break; fi
+  sleep 30
+done
+echo "loadavg at campaign start: $(cat /proc/loadavg)"
+
+# Docker created the missing bind-mount sources (runs/, data/prepped/) as root during the builds
+# and prep above, after the chown at the top. The campaign runs as ec2-user and must be able to
+# create run directories, or it aborts on its first mkdir.
+mkdir -p /opt/rtbi/runs
+chown -R ec2-user:ec2-user /opt/rtbi
+
+# ---------------------------------------------------------------- campaign
+set +e
+# No S3_BUCKET: the sync below ships runs/ (summaries included) even when the campaign fails;
+# letting run_campaign.sh upload too stored every campaign twice.
+# paper2 gets S3_BUCKET so run_campaign.sh can sync cells incrementally (hours-long sweep).
+P2_ENV=""; [ "$CAMPAIGN" = paper2 ] && P2_ENV="S3_BUCKET=$RESULTS_BUCKET S3_PREFIX=$S3_PREFIX"
+# SYNC_URI: each finished run is shipped between runs, so the host can be watched from S3.
+sudo -u ec2-user env $P2_ENV SYNC_URI="s3://$RESULTS_BUCKET/$S3_PREFIX/runs" \
+  REPEATS="$REPEATS" DATA_DIR=/opt/rtbi/data RUNS_DIR=/opt/rtbi/runs \
+  bash experiments/run_campaign.sh "$CAMPAIGN"
+CAMPAIGN_RC=$?
+set -e
+echo "campaign exit code: $CAMPAIGN_RC"
+
+# ---------------------------------------------------------------- ship everything
+aws s3 cp /opt/host_fingerprint.txt "s3://$RESULTS_BUCKET/$S3_PREFIX/host_fingerprint.txt"
+aws s3 cp /var/log/rtbi-bootstrap.log "s3://$RESULTS_BUCKET/$S3_PREFIX/bootstrap.log"
+aws s3 sync /opt/rtbi/runs "s3://$RESULTS_BUCKET/$S3_PREFIX/runs/" \
+  --exclude "*/model_state/*" --only-show-errors
+if [ "$CAMPAIGN" = paper2 ]; then  # the streams and their manifests are part of the record
+  aws s3 sync /opt/rtbi/data/streams "s3://$RESULTS_BUCKET/$S3_PREFIX/streams/" --only-show-errors
+fi
+
+echo "{\"instance_id\":\"$INSTANCE_ID\",\"campaign\":\"$CAMPAIGN\",\"rc\":$CAMPAIGN_RC,\"finished\":\"$(date -u +%FT%TZ)\"}" \
+  > /tmp/status.json
+aws s3 cp /tmp/status.json "s3://$RESULTS_BUCKET/$S3_PREFIX/status.json"
+
+echo "=== rtbi bootstrap complete rc=$CAMPAIGN_RC ==="
+
+# Stop, not terminate: the host filesystem is the only copy of anything the sync missed,
+# and a failed campaign is much easier to debug on the machine that ran it.
+trap - ERR
+halt_host

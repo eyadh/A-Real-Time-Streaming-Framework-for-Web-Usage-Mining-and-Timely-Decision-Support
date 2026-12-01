@@ -1,0 +1,15 @@
+{
+  "run_id": "lat_external_w15_r10000_rep2",
+  "mode": "rate",
+  "target_rate": 10000.0,
+  "compress": null,
+  "planned": 1307069,
+  "sent": 1307069,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 130.70823541,
+  "achieved_rate": 9999.897832757379,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

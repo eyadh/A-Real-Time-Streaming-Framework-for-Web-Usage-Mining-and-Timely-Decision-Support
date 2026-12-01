@@ -1,0 +1,16 @@
+{
+  "run_id": "cap_embedded_w15_r3000_rep1",
+  "mode": "rate",
+  "target_rate": 3000.0,
+  "compress": null,
+  "planned": 1800000,
+  "dataset_passes": 1.3771269917655458,
+  "sent": 1800000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 600.000797306,
+  "achieved_rate": 2999.996013475298,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

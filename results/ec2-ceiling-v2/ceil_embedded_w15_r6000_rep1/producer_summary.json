@@ -1,0 +1,15 @@
+{
+  "run_id": "ceil_embedded_w15_r6000_rep1",
+  "mode": "rate",
+  "target_rate": 6000.0,
+  "compress": null,
+  "planned": 720001,
+  "sent": 720001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 120.000800878,
+  "achieved_rate": 5999.968289644968,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

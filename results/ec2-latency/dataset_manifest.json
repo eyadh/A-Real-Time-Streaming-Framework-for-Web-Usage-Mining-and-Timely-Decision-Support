@@ -1,0 +1,24 @@
+{
+  "source": "RetailRocket ecommerce-dataset events.csv",
+  "raw_events": 2756101,
+  "raw_sessions": 1761675,
+  "retained_events": 1307069,
+  "retained_sessions": 380681,
+  "converting_sessions": 11663,
+  "conversion_rate": 0.030637200175475002,
+  "median_session_len": 2.0,
+  "p95_session_len": 8.0,
+  "event_type_counts": {
+    "view": 1247871,
+    "addtocart": 59198
+  },
+  "repeat_view_rate": 0.2483074726735926,
+  "ts_span_ms": [
+    1430622004384,
+    1442545187788
+  ],
+  "session_timeout_s": 1800,
+  "min_session_events": 2,
+  "max_sessions": 0,
+  "sha256": "02c0e55369225ec9d274dd4dd6f0780aca6f6411bc36859f0b70e9219300b6bc"
+}

@@ -1,0 +1,35 @@
+# PyFlink image. Base is Ubuntu 22.04 (jammy) -> python3.10, which PyFlink 1.20 supports.
+FROM flink:1.20.0-scala_2.12-java17
+
+ARG KAFKA_CONNECTOR_VERSION=3.3.0-1.20
+ARG KAFKA_CONNECTOR_SHA256=""
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3.10 python3.10-dev python3-pip curl gcc openjdk-17-jdk-headless \
+    && ln -sf /usr/bin/python3.10 /usr/bin/python \
+    && rm -rf /var/lib/apt/lists/*
+
+# pemja (a PyFlink dependency) ships no linux/aarch64 wheel, so on Apple Silicon pip builds it
+# from source against JDK headers. The base image's /opt/java/openjdk is a JRE without them;
+# point JAVA_HOME at the apt JDK for this step only, leaving Flink's runtime JAVA_HOME alone.
+COPY requirements-flink.txt /tmp/
+RUN JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" \
+    pip3 install --no-cache-dir -r /tmp/requirements-flink.txt
+
+# Fat connector JAR. Note: the Flink 1.20 docs page for the Kafka connector is stale and
+# claims no 1.20 connector exists; the artifact is published on Maven Central.
+RUN curl -fsSL -o /opt/flink/lib/flink-sql-connector-kafka.jar \
+      "https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connector-kafka/${KAFKA_CONNECTOR_VERSION}/flink-sql-connector-kafka-${KAFKA_CONNECTOR_VERSION}.jar" \
+    && if [ -n "$KAFKA_CONNECTOR_SHA256" ]; then \
+         echo "${KAFKA_CONNECTOR_SHA256}  /opt/flink/lib/flink-sql-connector-kafka.jar" | sha256sum -c -; \
+       fi
+
+ENV PYTHONPATH=/opt/rtbi
+COPY common/    /opt/rtbi/common/
+COPY processor/ /opt/rtbi/processor/
+# Checkpoint directory shared by jobmanager and taskmanager (compose volume flink-ckpt).
+# Created here so the volume starts out owned by the flink user.
+RUN mkdir -p /checkpoints && chown flink:flink /checkpoints
+
+USER flink

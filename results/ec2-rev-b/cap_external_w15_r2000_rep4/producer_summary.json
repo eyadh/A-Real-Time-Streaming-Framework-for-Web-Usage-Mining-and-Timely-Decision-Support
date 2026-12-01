@@ -1,0 +1,16 @@
+{
+  "run_id": "cap_external_w15_r2000_rep4",
+  "mode": "rate",
+  "target_rate": 2000.0,
+  "compress": null,
+  "planned": 1200000,
+  "dataset_passes": 1.0,
+  "sent": 1200000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 600.000207877,
+  "achieved_rate": 1999.999307076907,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

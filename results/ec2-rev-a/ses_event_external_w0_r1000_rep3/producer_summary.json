@@ -1,0 +1,16 @@
+{
+  "run_id": "ses_event_external_w0_r1000_rep3",
+  "mode": "rate",
+  "target_rate": 1000.0,
+  "compress": null,
+  "planned": 240001,
+  "dataset_passes": 1.0,
+  "sent": 240001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 240.000434689,
+  "achieved_rate": 1000.0023554582338,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

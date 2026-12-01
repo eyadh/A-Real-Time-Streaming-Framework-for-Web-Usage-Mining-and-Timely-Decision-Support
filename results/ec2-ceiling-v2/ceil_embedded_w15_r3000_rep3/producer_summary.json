@@ -1,0 +1,15 @@
+{
+  "run_id": "ceil_embedded_w15_r3000_rep3",
+  "mode": "rate",
+  "target_rate": 3000.0,
+  "compress": null,
+  "planned": 360001,
+  "sent": 360001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 120.00162686,
+  "achieved_rate": 2999.967662271741,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

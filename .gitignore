@@ -1,0 +1,84 @@
+.DS_Store
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Dataset and experiment outputs (DATA_DIR / RUNS_DIR in the Makefile); results live in S3
+/data/
+/runs/
+
+# Large files wherever they land: RetailRocket dataset, prepped parquet, make bundle
+# tarballs, pickled model_state. These go to S3, not git.
+*.csv
+*.parquet
+*.zip
+*.tar.gz
+*.tgz
+*.pkl
+
+# Terraform. Keep .terraform.lock.hcl committed so provider versions are pinned.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+*.tfvars
+!*.tfvars.example
+
+# LaTeX build output (rebuild with: cd paper1-streaming-framework && latexmk -pdf main.tex); same for the other paper folders
+paper1-streaming-framework/*.aux
+paper1-streaming-framework/*.log
+paper1-streaming-framework/*.bbl
+paper1-streaming-framework/*.blg
+paper1-streaming-framework/*.fls
+paper1-streaming-framework/*.fdb_latexmk
+paper1-streaming-framework/*.out
+paper1-streaming-framework/*.spl
+paper1-streaming-framework/main.pdf
+# Small generated tables the paper builds from: keep them despite *.csv above.
+!paper1-streaming-framework/generated/*.csv
+paper1-streaming-framework/*.synctex.gz
+paper1-streaming-framework/*draft*.pdf
+
+# Paper 2 generated tables (small CSVs the figures read)
+!paper2-online-learning/generated/*.csv
+# Event-time streams and sweep cells are regenerated; results/ec2-paper2 holds the EC2 copy
+data/streams/
+# Raw EC2 output from before the 42-cell fix: a stale duplicate of results/ec2-paper2/runs/.
+# Full copy in s3://web-usage-mining-paper/paper2-raw/. Parquet does not compress further.
+results/ec2-paper2/*-paper2/
+paper2-online-learning/*.aux
+paper2-online-learning/*.log
+paper2-online-learning/*.bbl
+paper2-online-learning/*.blg
+paper2-online-learning/*.fls
+paper2-online-learning/*.fdb_latexmk
+paper2-online-learning/*.out
+paper2-online-learning/*.spl
+paper2-online-learning/*.synctex.gz
+paper2-online-learning/main.pdf
+# hand-over folders built by make pack-paper1 / pack-paper2
+dist/
+.venv-paper3/
+.venv-paper4/
+# Paper 3 generated tables: keep the small ones; the per-cell tables are rebuilt by `make paper3-eval`
+!paper3-decision-thresholds/generated/*.csv
+paper3-decision-thresholds/generated/weekly_tau.csv
+paper3-decision-thresholds/generated/cost_curves.csv
+paper3-decision-thresholds/generated/policies.csv
+# Paper 3 LaTeX build output
+paper3-decision-thresholds/*.aux
+paper3-decision-thresholds/*.log
+paper3-decision-thresholds/*.bbl
+paper3-decision-thresholds/*.blg
+paper3-decision-thresholds/*.fls
+paper3-decision-thresholds/*.fdb_latexmk
+paper3-decision-thresholds/*.out
+paper3-decision-thresholds/*.spl
+paper3-decision-thresholds/*.synctex.gz
+paper3-decision-thresholds/main.pdf
+.venv-paper1/

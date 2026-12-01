@@ -1,0 +1,16 @@
+{
+  "run_id": "lat2_external_w60_r1000_rep1",
+  "mode": "rate",
+  "target_rate": 1000.0,
+  "compress": null,
+  "planned": 240000,
+  "dataset_passes": 1.0,
+  "sent": 240000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 239.999919953,
+  "achieved_rate": 1000.000333529278,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

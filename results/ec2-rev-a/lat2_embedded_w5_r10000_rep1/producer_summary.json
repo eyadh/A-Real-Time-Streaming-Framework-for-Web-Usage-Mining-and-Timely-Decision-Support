@@ -1,0 +1,16 @@
+{
+  "run_id": "lat2_embedded_w5_r10000_rep1",
+  "mode": "rate",
+  "target_rate": 10000.0,
+  "compress": null,
+  "planned": 2400000,
+  "dataset_passes": 1.836169322354061,
+  "sent": 2400000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 240.000404487,
+  "achieved_rate": 9999.983146403405,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

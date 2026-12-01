@@ -1,0 +1,16 @@
+{
+  "run_id": "ses_session_embedded_w15_r1000_rep3",
+  "mode": "rate",
+  "target_rate": 1000.0,
+  "compress": null,
+  "planned": 240001,
+  "dataset_passes": 1.0,
+  "sent": 240001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 240.00080149,
+  "achieved_rate": 1000.0008271222379,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

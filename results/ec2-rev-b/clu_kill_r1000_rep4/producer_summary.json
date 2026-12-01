@@ -1,0 +1,16 @@
+{
+  "run_id": "clu_kill_r1000_rep4",
+  "mode": "rate",
+  "target_rate": 1000.0,
+  "compress": null,
+  "planned": 240001,
+  "dataset_passes": 1.0,
+  "sent": 240001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 240.001873528,
+  "achieved_rate": 999.9963603284126,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

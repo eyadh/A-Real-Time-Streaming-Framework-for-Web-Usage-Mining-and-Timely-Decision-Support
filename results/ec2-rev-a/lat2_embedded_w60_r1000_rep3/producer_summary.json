@@ -1,0 +1,16 @@
+{
+  "run_id": "lat2_embedded_w60_r1000_rep3",
+  "mode": "rate",
+  "target_rate": 1000.0,
+  "compress": null,
+  "planned": 240000,
+  "dataset_passes": 1.0,
+  "sent": 240000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 240.000737449,
+  "achieved_rate": 999.9969273052748,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

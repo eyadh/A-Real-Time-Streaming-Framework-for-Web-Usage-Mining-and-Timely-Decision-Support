@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "/app/analysis/analyze.py", line 242, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/app/analysis/analyze.py", line 151, in main
+    "final_detection_count": int(valid["adwin_n_detections"].max())
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: cannot convert float NaN to integer

@@ -1,0 +1,16 @@
+{
+  "run_id": "ckc_filesystem_external_w15_r3000_rep1",
+  "mode": "rate",
+  "target_rate": 3000.0,
+  "compress": null,
+  "planned": 360001,
+  "dataset_passes": 1.0,
+  "sent": 360001,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 120.000604801,
+  "achieved_rate": 2999.993213342538,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

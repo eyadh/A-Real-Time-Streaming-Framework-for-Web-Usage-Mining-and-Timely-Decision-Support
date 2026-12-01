@@ -1,0 +1,15 @@
+{
+  "run_id": "ceil_w15_r20000_rep1",
+  "mode": "rate",
+  "target_rate": 20000.0,
+  "compress": null,
+  "planned": 1307069,
+  "sent": 1307069,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 65.353780377,
+  "achieved_rate": 19999.898895825736,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

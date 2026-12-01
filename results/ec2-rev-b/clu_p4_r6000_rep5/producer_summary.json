@@ -1,0 +1,16 @@
+{
+  "run_id": "clu_p4_r6000_rep5",
+  "mode": "rate",
+  "target_rate": 6000.0,
+  "compress": null,
+  "planned": 3600000,
+  "dataset_passes": 2.7542539835310915,
+  "sent": 3600000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 600.000546053,
+  "achieved_rate": 5999.994539474969,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}
