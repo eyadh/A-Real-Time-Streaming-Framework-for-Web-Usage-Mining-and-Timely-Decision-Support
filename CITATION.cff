@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this software or data, please cite it as below."
+type: software
+title: "A Real-Time Streaming Framework for Web Usage Mining and Timely Decision Support: testbed, analysis scripts and run reports"
+authors:
+  - family-names: Alhassan
+    given-names: Malak
+    affiliation: "The University of Jordan"
+  - family-names: Hailat
+    given-names: Eyad
+    affiliation: "Al-Zaytoonah University of Jordan"
+  - family-names: Aloqaily
+    given-names: Ahmad
+    affiliation: "The Hashemite University"
+  - family-names: Hayajneh
+    given-names: Sofyan
+    affiliation: "German Jordanian University"
+  - family-names: Abumuslem
+    given-names: Safieh
+    affiliation: "The University of Jordan"
+version: v1.0.0
+date-released: 2026-12-01
+doi: 10.5281/zenodo.24728572
+license: MIT
+repository-code: "https://github.com/eyadh/A-Real-Time-Streaming-Framework-for-Web-Usage-Mining-and-Timely-Decision-Support"
