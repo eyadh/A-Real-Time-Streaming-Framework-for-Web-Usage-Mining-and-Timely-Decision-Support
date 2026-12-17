@@ -46,6 +46,12 @@ from common.schema import TOPIC_DECISIONS, TOPIC_FEATURES, TOPIC_RAW
 from common.windowing import compute_window
 
 
+def mono_from_epoch_ms(ms: int) -> int:
+    """Flink timers and windows are in epoch milliseconds (the JVM wall clock); the latency
+    stamps are monotonic. Convert with the offset between the two clocks read now."""
+    return ms * 1_000_000 - (time.time_ns() - time.monotonic_ns())
+
+
 class StampArrival:
     """Adds t_seen_ns at the first point the record is materialised inside the job."""
 
@@ -86,6 +92,8 @@ class WindowToFeatures(ProcessWindowFunction):
         t_close = time.monotonic_ns()
         evs = [json.loads(e) for e in elements]
         rec = compute_window(key, evs, self.window_ms, t_close, time.monotonic_ns())
+        # When the window was due to close, as against when this callback ran (t_close).
+        rec["t_win_sched_ns"] = mono_from_epoch_ms(context.window().max_timestamp())
         rec["t_feat_emit_ns"] = time.monotonic_ns()
         yield json.dumps(rec, separators=(",", ":"))
 
@@ -123,6 +131,7 @@ class SessionWindowToFeatures(KeyedProcessFunction):
             return
         rec = compute_window(ctx.get_current_key(), evs, self.window_ms, t_close,
                              time.monotonic_ns(), take_history(self.hist, evs))
+        rec["t_win_sched_ns"] = mono_from_epoch_ms(timestamp)   # due time of this timer
         rec["t_feat_emit_ns"] = time.monotonic_ns()
         yield json.dumps(rec, separators=(",", ":"))
 
@@ -142,6 +151,7 @@ class EventToFeatures(KeyedProcessFunction):
         t_close = time.monotonic_ns()   # no window wait: S3 is the time to reach this operator
         rec = compute_window(ev["session_id"], [ev], 0, t_close, t_close,
                              take_history(self.state, [ev]))
+        rec["t_win_sched_ns"] = t_close
         rec["t_feat_emit_ns"] = time.monotonic_ns()
         yield json.dumps(rec, separators=(",", ":"))
 
@@ -150,17 +160,19 @@ class EmbeddedInference:
     """Variant A. One River model per task slot. Requires parallelism 1 for a single
     coherent model, which is exactly what the single-host configuration gives us."""
 
-    def __init__(self):
+    def __init__(self, window_s: int):
+        self.window_s = window_s
         self.model = None
         self.adwin = None
         self.counter = None
-        self.pending = []
+        self.pending = None
         self.label_delay = int(os.environ.get("LABEL_DELAY_WINDOWS", "2"))
 
     def open(self, _ctx=None):
-        from common.inference import build_model
+        from common.inference import build_model, new_pending
         self.model, self.adwin, self.counter = build_model(
             seed=int(os.environ.get("MODEL_SEED", "42")))
+        self.pending = new_pending(self.window_s)
 
     def __call__(self, feat_json: str) -> str:
         from common.inference import infer_and_decide
@@ -261,7 +273,7 @@ def main() -> int:
         )
 
     if args.variant == "embedded":
-        windowed = windowed.map(EmbeddedInference(), output_type=Types.STRING())
+        windowed = windowed.map(EmbeddedInference(args.window_s), output_type=Types.STRING())
 
     windowed.sink_to(sink)
     env.execute(f"rtbi-{args.variant}-{args.features}-w{args.window_s}s-p{args.parallelism}")

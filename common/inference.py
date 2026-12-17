@@ -37,7 +37,40 @@ class DriftCounter:
         self.n = 0
 
 
-def infer_and_decide(model, adwin, pending: list, rec: dict[str, Any],
+class LabelBuffer:
+    """Releases a record's label once it is observable, not after a fixed number of records:
+    when the session's purchase is seen (a post-purchase record of the session arrives; only
+    the unfiltered replay contains one) or when the session has been idle for timeout_ns of
+    processing time. The replay compresses dataset time, so the 30-min session timeout is
+    floored at two windows: a session that continues into the next window is never released
+    while it is still open."""
+
+    def __init__(self, timeout_s: float):
+        from collections import OrderedDict
+        self.timeout_ns = int(timeout_s * 1e9)
+        self.open: "OrderedDict[str, list]" = OrderedDict()   # session -> [last_seen, [(x, y)]]
+
+    def add(self, sid: str, x, y: int, now: int, purchase_seen: bool) -> list:
+        if purchase_seen:                       # the outcome is observed now
+            return [(xx, 1) for xx, _ in self.open.pop(sid, [0, []])[1]]
+        entry = self.open.pop(sid, [now, []])
+        entry[0] = now
+        entry[1].append((x, y))
+        self.open[sid] = entry                  # most recently seen at the end
+        return self.expired(now)
+
+    def expired(self, now: int) -> list:
+        out = []
+        while self.open:
+            sid, (seen, items) = next(iter(self.open.items()))
+            if now - seen < self.timeout_ns:
+                break
+            self.open.popitem(last=False)
+            out += items
+        return out
+
+
+def infer_and_decide(model, adwin, pending, rec: dict[str, Any],
                      label_delay: int, counter: "DriftCounter | None" = None) -> dict[str, Any]:
     import time
 
@@ -48,20 +81,27 @@ def infer_and_decide(model, adwin, pending: list, rec: dict[str, Any],
     prob = float(proba.get(1, 0.0)) if proba else 0.0
 
     y = int(rec.get("label_converts", 0))
-    pending.append((x, y))
+    post = bool(rec.get("post_purchase", 0))   # an observed outcome is not a prediction target
+    if isinstance(pending, LabelBuffer):
+        ready = pending.add(rec["session_id"], None if post else x, y, t_infer_start, post)
+        ready = [(xx, yy) for xx, yy in ready if xx is not None]
+    else:   # fixed lag of label_delay records (the first submission's protocol)
+        if not post:
+            pending.append((x, y))
+        ready = [pending.pop(0)] if len(pending) > label_delay else []
 
     drift_detected = False
     trained = 0
-    if len(pending) > label_delay:
-        x_old, y_old = pending.pop(0)
+    for x_old, y_old in ready:
         p_old = model.predict_proba_one(x_old)
         yhat = 1 if (p_old and p_old.get(1, 0.0) >= 0.5) else 0
         adwin.update(int(yhat != y_old))
-        drift_detected = bool(adwin.drift_detected)
-        if drift_detected and counter is not None:
-            counter.n += 1
+        if adwin.drift_detected:
+            drift_detected = True
+            if counter is not None:
+                counter.n += 1
         model.learn_one(x_old, y_old)
-        trained = 1
+        trained += 1
 
     t_infer_done = time.monotonic_ns()
 
@@ -86,6 +126,14 @@ def infer_and_decide(model, adwin, pending: list, rec: dict[str, Any],
         "t_dec_emit_ns": time.monotonic_ns(),
     })
     return out
+
+
+def new_pending(window_s: float):
+    """LABEL_RELEASE=signal (default): LabelBuffer; positional: the fixed record lag."""
+    import os
+    if os.environ.get("LABEL_RELEASE", "signal") == "positional":
+        return []
+    return LabelBuffer(float(os.environ.get("LABEL_TIMEOUT_S", max(2 * window_s, 2.0))))
 
 
 def build_model(seed: int = 42):

@@ -28,14 +28,14 @@ import numpy as np
 import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RUNS = os.path.join(ROOT, "results", "ec2-latency")
+# r2lat_*: the latency grid rerun for the second revision (commit 72b6889) with the scheduled
+# window close timestamped apart from the callback, so S3 is the structural wait only and the
+# callback delay S3b counts as processing. It replaces ec2-latency and ec2-rev-a (lat2_*).
+RUNS = os.path.join(ROOT, "results", "ec2-r2-lat", "runs")
 OUT = os.path.join(ROOT, "paper1-streaming-framework", "generated")
-# lat2_*: cells rerun in the revision with file-system checkpoints and a looped dataset. They
-# replace the first campaign's runs of the same cell, which failed over (see rev_ckpt.tex).
-RERUNS = os.path.join(ROOT, "results", "ec2-rev-a")
-RUN_RE = re.compile(r"lat(2?)_(embedded|external)_w(\d+)_r(\d+)_rep(\d+)$")
-STAGES = ["s1_ingest", "s2_transport_in", "s3_structural", "s4_aggregate", "s5_transport_ml",
-          "s6_inference", "s7_decide_emit", "s8_transport_out"]
+RUN_RE = re.compile(r"r2lat()_(embedded|external)_w(\d+)_r(\d+)_rep(\d+)$")
+STAGES = ["s1_ingest", "s2_transport_in", "s3_structural", "s3b_callback", "s4_aggregate",
+          "s5_transport_ml", "s6_inference", "s7_decide_emit", "s8_transport_out"]
 
 
 def stability_ratio(run_dir: str) -> float:
@@ -53,8 +53,7 @@ def stability_ratio(run_dir: str) -> float:
 
 def main() -> int:
     per_run = []
-    for run_dir in sorted(glob.glob(os.path.join(RUNS, "lat_*")) +
-                          glob.glob(os.path.join(RERUNS, "lat2_*"))):
+    for run_dir in sorted(glob.glob(os.path.join(RUNS, "r2lat_*"))):
         m = RUN_RE.search(run_dir)
         rep = glob.glob(os.path.join(run_dir, "results", "report_*.json"))
         if not m or not rep:
@@ -74,6 +73,8 @@ def main() -> int:
             row[f"e2e_worst_{p}"] = L["e2e_worst"][f"{p}_ms"]
         for s in STAGES:
             row[s] = L[s]["p50_ms"]
+        row["s3b_p95"] = L["s3b_callback"]["p95_ms"]
+        row["s3_old_p50"] = L["s3_close_old"]["p50_ms"]
         acts = r.get("actions", {})
         tot = sum(acts.values()) or 1
         for a in ("no_action", "help_popup", "high_intent_nudge", "fast_checkout_offer"):
@@ -92,7 +93,8 @@ def main() -> int:
                 e2e_p50=("e2e_worst_p50", "mean"), stability_max=("stability", "max"),
                 slope_max=("queue_slope", "max"),
                 s2_clamp_share=("s2_clamp_share", "mean"), auc=("auc", "mean"),
-                auc_sd=("auc", "std"), **{s: (s, "mean") for s in STAGES},
+                auc_sd=("auc", "std"), s3b_p95=("s3b_p95", "mean"),
+                s3_old_p50=("s3_old_p50", "mean"), **{s: (s, "mean") for s in STAGES},
                 **{c: (c, "mean") for c in runs.columns if c.startswith("act_")}).reset_index()
     cfg["proc_p50_cv"] = cfg["proc_p50_sd"] / cfg["proc_p50"]
     cfg["p95_over_window"] = cfg["proc_p95"] / (cfg["window_s"] * 1000.0)
@@ -108,6 +110,7 @@ def main() -> int:
             flag = "" if r.stable else "$^{\\dagger}$"
             fh.write(f"{r.rate:,} & {r.window_s} & {r.variant.capitalize()}{flag} & "
                      f"{ms(r.proc_p50)} & {ms(r.proc_p95)} & {ms(r.proc_p99)} & "
+                     f"{ms(r.s3b_callback)} & {ms(r.s3b_p95)} & "
                      f"{100 * r.proc_p50_cv:.0f} & {r.p95_over_window:.3f} & {r.auc:.3f} \\\\\n")
 
     # Stage breakdown for the stable configurations, one CSV per rate for pgfplots.
@@ -116,8 +119,29 @@ def main() -> int:
         sub["label"] = sub["variant"].str[:3] + "-" + sub["window_s"].astype(str) + "s"
         sub[["label"] + STAGES].to_csv(os.path.join(OUT, f"stages_r{rate}.csv"), index=False)
 
+    # Queue model of Eq. (25) for the external placement, windows of 5-30 s at 100 and
+    # 1,000 ev/s: n_w records per window (decisions over the run, per window) served one at a
+    # time at c = mean(S6 + S7) give a mean S5 of (n_w - 1) c / 2.
+    q = []
+    for run_dir in sorted(glob.glob(os.path.join(RUNS, "r2lat_external_*"))):
+        m = RUN_RE.search(run_dir)
+        rep = glob.glob(os.path.join(run_dir, "results", "report_*.json"))
+        if not m or not rep or int(m.group(4)) == 10000 or int(m.group(3)) == 60:
+            continue
+        r = json.load(open(rep[0]))
+        L, w = r["latency_ms"], int(m.group(3))
+        n_w = r["counts"]["decisions_total"] * w / r["config"]["duration_s"]
+        c = L["s6_inference"]["mean_ms"] + L["s7_decide_emit"]["mean_ms"]
+        q.append({"window_s": w, "rate": int(m.group(4)), "n_w": n_w, "c_ms": c,
+                  "s5_mean_ms": L["s5_transport_ml"]["mean_ms"], "model_ms": (n_w - 1) * c / 2})
+    qm = pd.DataFrame(q).groupby(["rate", "window_s"]).mean().reset_index()
+    qm["measured_over_model"] = qm["s5_mean_ms"] / qm["model_ms"]
+    qm.to_csv(os.path.join(OUT, "queue_model.csv"), index=False)
+    print(qm.round(3).to_string(index=False))
+
     print(cfg[keys + ["repeats", "proc_p50", "proc_p95", "proc_p99", "proc_p50_cv",
-                      "p95_over_window", "stable", "s2_clamp_share", "auc"]].round(3).to_string(index=False))
+                      "p95_over_window", "stable", "s3b_callback", "s3b_p95", "s3_structural", "s3_old_p50",
+                      "s4_aggregate", "s5_transport_ml", "s6_inference", "auc"]].round(3).to_string(index=False))
     print("git_sha:", sorted(runs["git_sha"].unique()))
     return 0
 

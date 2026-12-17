@@ -1,0 +1,16 @@
+{
+  "run_id": "r2unf_external_w15_r1000_rep1",
+  "mode": "rate",
+  "target_rate": 1000.0,
+  "compress": null,
+  "planned": 600000,
+  "dataset_passes": 1.0,
+  "sent": 600000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 599.999968125,
+  "achieved_rate": 1000.0000531250028,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

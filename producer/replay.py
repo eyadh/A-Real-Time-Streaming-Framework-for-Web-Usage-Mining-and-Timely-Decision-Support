@@ -73,6 +73,7 @@ def build_payload(row, t_gen_ns: int, event_id: int, session_id: str) -> bytes:
         "ts_event_ms": int(row.ts_event_ms),
         "is_repeat_view": int(row.is_repeat_view),
         "label_converts": int(row.label_converts),
+        "post_purchase": int(getattr(row, "post_purchase", 0)),
         "t_gen_ns": t_gen_ns,
     }, separators=(",", ":")).encode()
 

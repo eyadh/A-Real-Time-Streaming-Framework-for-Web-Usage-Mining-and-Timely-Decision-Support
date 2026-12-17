@@ -201,7 +201,7 @@ services:
     command:
       - python
       - producer/replay.py
-      - --replay=/data/prepped/replay.parquet
+      - --replay=${REPLAY:-/data/prepped/replay.parquet}
       - --bootstrap=${BOOTSTRAP_SERVERS:-kafka:9092}
       - --mode=${MODE:-rate}
       - --rate=${RATE:-1000}

@@ -1,0 +1,15 @@
+{
+ "sent": 600000,
+ "acknowledged": 600000,
+ "expected": 570000,
+ "decided": 570000,
+ "missing": 0,
+ "duplicate": 0,
+ "events_with_duplicates": 0,
+ "late_1s": 0,
+ "late_10s": 0,
+ "lat_p50_ms": 5.978244500000001,
+ "lat_p99_ms": 10.96623624,
+ "lat_max_ms": 115.608172,
+ "unexpected": 0
+}

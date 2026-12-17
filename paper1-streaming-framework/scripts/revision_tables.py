@@ -60,12 +60,62 @@ def digest(run_dir: str) -> dict:
     return out
 
 
+def lag_growth(run_dir: str) -> float:
+    """Backlog growth (ms per s) from the sampled offsets in lag.csv, independent of latency:
+    the slope of the Flink source's pending records over the steady sending period (from 60 s
+    after the first event to the last), divided by the input rate, plus, with an external model
+    service, the slope of its backlog (feature records not yet scored) divided by the feature
+    rate. Both are seconds of input added per second, as the delay slope. NaN without lag.csv."""
+    f = os.path.join(run_dir, "lag.csv")
+    if not os.path.exists(f):
+        return float("nan")
+    lg = pd.read_csv(f)
+    t = (lg["t_mono_ns"] - lg["t_mono_ns"].iloc[0]) / 1e9
+    m = (lg["raw_end"].diff() > 0) & (t >= t[lg["raw_end"] > 0].iloc[0] + 60)
+    rate = np.polyfit(t[m], lg["raw_end"][m], 1)[0]
+    pend = lg["flink_pending"].where(m).dropna()
+    b = 1000 * np.polyfit(t[pend.index], pend, 1)[0] / rate
+    if lg["features_end"].max() > 0:   # external: the model service's own queue
+        b += 1000 * (np.polyfit(t[m], lg["model_backlog"][m], 1)[0]
+                     / np.polyfit(t[m], lg["features_end"][m], 1)[0])
+    return float(b)
+
+
+def cpu_cores(run_dir: str) -> dict:
+    """Mean CPU (cores) and peak memory (GiB) per container from stats.csv (docker stats every few
+    seconds), over the time the producer is sending, from 60 s after it starts. Kafka sums its
+    brokers. Empty without stats.csv."""
+    f = os.path.join(run_dir, "stats.csv")
+    if not os.path.exists(f):
+        return {}
+    st = pd.read_csv(f, header=None, names=["t", "name", "cpu", "mem"])
+    st["cpu"] = pd.to_numeric(st["cpu"].astype(str).str.rstrip("%"), errors="coerce") / 100
+    unit = {"KiB": 2**-20, "MiB": 2**-10, "GiB": 1.0}
+    m = st["mem"].astype(str).str.extract(r"([\d.]+)(KiB|MiB|GiB)")
+    st["mem_gib"] = pd.to_numeric(m[0], errors="coerce") * m[1].map(unit)
+    prod = st.loc[st["name"].str.contains("producer"), "t"]
+    if prod.empty:
+        return {}
+    st = st[(st["t"] >= prod.min() + 60) & (st["t"] <= prod.max())]
+    st["role"] = st["name"].str.replace(r"^rtbi-", "", regex=True).str.replace(r"(-\d+|\d)$", "", regex=True)
+    per_t = st.groupby(["role", "t"]).agg(cpu=("cpu", "sum"), mem=("mem_gib", "sum")).reset_index()
+    out = {}
+    for role in ("taskmanager", "oml", "kafka", "jobmanager"):
+        r = per_t[per_t["role"] == role]
+        if len(r):
+            out[f"cpu_{role}"] = float(r["cpu"].mean())
+            out[f"cpu95_{role}"] = float(r["cpu"].quantile(0.95))   # the burst at a window close
+            out[f"mem_{role}"] = float(r["mem"].max())
+    return out
+
+
 def load_runs() -> pd.DataFrame:
     """One row per run with a report. The top-up folders sort after ec2-rev-* and replace a
     run of the same id (the rev hosts lost the 8,000 and 10,000 ev/s decisions on shutdown)."""
     rows = {}
     for d in sorted(glob.glob(os.path.join(ROOT, "results", "ec2-rev-[ab]", "*"))
-                    ) + sorted(glob.glob(os.path.join(ROOT, "results", "ec2-topup-*", "*"))):
+                    ) + sorted(glob.glob(os.path.join(ROOT, "results", "ec2-topup-*", "*"))
+                    ) + sorted(glob.glob(os.path.join(ROOT, "results", "ec2-r2-*", "runs", "r2*"))):
         rep = glob.glob(os.path.join(d, "results", "report_*.json"))
         dig = os.path.join(d, "results", "digest.json")
         if not rep or not os.path.exists(dig):
@@ -74,9 +124,10 @@ def load_runs() -> pd.DataFrame:
         cfg, c, L = r["config"], r["counts"], r["latency_ms"]
         run = os.path.basename(d)
         prod = json.load(open(os.path.join(d, "producer_summary.json")))
-        ck = {}
+        ck, cks = {}, {}
         try:
-            ck = json.load(open(os.path.join(d, "diag", "checkpoints.json"))).get("counts", {})
+            cj = json.load(open(os.path.join(d, "diag", "checkpoints.json")))
+            ck, cks = cj.get("counts", {}), cj.get("summary") or {}
         except (OSError, ValueError):
             pass
         row = {"run": run, "family": run.split("_")[0] + "_" + run.split("_")[1],
@@ -84,7 +135,13 @@ def load_runs() -> pd.DataFrame:
                "window_s": cfg["window_s"], "rate": cfg["rate"], "features": cfg["features"],
                "parallelism": cfg["parallelism"], "brokers": cfg["brokers"],
                "fault": cfg["fault"], "storage": cfg["checkpoint_storage"],
-               "git_sha": cfg["git_sha"], "source": os.path.basename(os.path.dirname(d)),
+               "git_sha": cfg["git_sha"], "lag_slope_ms_per_s": lag_growth(d),
+               "state_ttl_s": cfg.get("state_ttl_s", 60),
+               "ckpt_state_mb_p50": cks.get("state_size", {}).get("p50", np.nan) / 1e6,
+               "ckpt_state_mb_max": cks.get("state_size", {}).get("max", np.nan) / 1e6,
+               "ckpt_ms_avg": cks.get("end_to_end_duration", {}).get("avg", np.nan),
+               "ckpt_ms_max": cks.get("end_to_end_duration", {}).get("max", np.nan),
+               "source": os.path.basename(os.path.dirname(d)),
                "sent": prod["sent"], "undelivered": prod["undelivered"],
                "delivery_errors": prod["delivery_errors"], "achieved_rate": prod["achieved_rate"],
                "analysed": c["analysed"], "emitted": c["decisions_total"], "duplicates": c.get("duplicate_decisions", 0),
@@ -96,6 +153,15 @@ def load_runs() -> pd.DataFrame:
             for p in ("p50", "p95", "p99", "p99.9"):
                 row[f"{name}_{p.replace('.', '')}"] = L[k][f"{p}_ms"]
         row.update(json.load(open(dig)))
+        row.update(cpu_cores(d))
+        rc = os.path.join(d, "results", "reconcile.json")   # per-event runs only
+        if os.path.exists(rc):
+            row.update({f"rc_{k}": v for k, v in json.load(open(rc)).items()})
+        try:
+            rs = {m["id"]: int(m["value"]) for m in json.load(open(os.path.join(d, "diag", "restarts.json")))}
+            row["job_restarts"] = rs.get("numRestarts", np.nan)
+        except (OSError, ValueError, KeyError):
+            row["job_restarts"] = np.nan
         rows[run] = row
     return pd.DataFrame(rows.values())
 
@@ -104,7 +170,9 @@ def tables() -> None:
     runs = load_runs()
     os.makedirs(OUT, exist_ok=True)
     runs.to_csv(os.path.join(OUT, "rev_runs.csv"), index=False)
-    keys = ["family", "variant", "features", "storage", "parallelism", "fault", "window_s", "rate"]
+    runs["state_ttl_s"] = runs["state_ttl_s"].fillna(60)
+    keys = ["family", "variant", "features", "storage", "parallelism", "brokers", "state_ttl_s",
+            "fault", "window_s", "rate"]
     g = runs.groupby(keys).agg(
         reps=("rep", "count"), proc_p50=("proc_p50", "mean"), proc_p95=("proc_p95", "mean"),
         proc_p95_max=("proc_p95", "max"), proc_p99=("proc_p99", "mean"),
@@ -112,11 +180,17 @@ def tables() -> None:
         s4_p50=("s4_p50", "mean"), s6_p50=("s6_p50", "mean"),
         s2_p50=("s2_p50", "mean"), s5_p50=("s5_p50", "mean"),
         slope=("queue_slope_ms_per_s", "mean"), slope_max=("queue_slope_ms_per_s", "max"),
+        lag_slope=("lag_slope_ms_per_s", "mean"), lag_slope_max=("lag_slope_ms_per_s", "max"),
         q_first=("queue_p50_first_quarter", "mean"), q_last=("queue_p50_last_quarter", "mean"),
         peak_s=("peak_ms", lambda x: x.max() / 1000), dup=("duplicates", "sum"),
         restored=("restored", "sum"), ckpt_failed=("ckpt_failed", "sum"),
         fo_runs=("restored", lambda x: int((x > 0).sum())),
         sent=("sent", "sum"), lost=("undelivered", "sum"), rate_got=("achieved_rate", "mean"),
+        state_mb=("ckpt_state_mb_p50", "mean"), state_mb_max=("ckpt_state_mb_max", "max"),
+        ckpt_ms=("ckpt_ms_avg", "mean"), ckpt_ms_max=("ckpt_ms_max", "max"),
+        **{c: (c, "mean") for c in ("cpu_taskmanager", "cpu95_taskmanager", "cpu_oml", "cpu95_oml",
+                                     "cpu_kafka", "cpu95_kafka", "mem_taskmanager")
+           if c in runs.columns},
         auc=("auc", "mean")).reset_index()
     # Sustainable: p95 of processing time below one window in every repeat (the paper's
     # criterion) and no growing backlog. A queue slope of s ms/s means the pipeline served
@@ -164,22 +238,94 @@ def tables() -> None:
                      f"{ms(r.e2e_p99)} & {timely} & {r.auc:.3f}")
     write("rev_event.tex", lines)
 
-    # Capacity, 15 s windows, session features, 600 s runs: both placements at parallelism 1
-    # on one broker, and the external placement at parallelism 4 on three brokers.
-    lines = []
-    blocks = [fam("cap_embedded"), fam("cap_external"), fam("clu_p4")]
-    for rate in sorted(set().union(*(b["rate"] for b in blocks))):
-        cells = []
-        for b in blocks:
-            r = b[b["rate"] == rate]
-            if r.empty:
-                cells += ["--", "--", "--"]
-                continue
-            r = r.iloc[0]
-            flag = "" if r.sustainable else "$^{\\dagger}$"
-            cells += [f"{ms(r.proc_p50)}{flag}", ms(r.proc_p95), f"{r.slope:.1f}"]
-        lines.append(f"{rate:,} & " + " & ".join(cells))
-    write("rev_capacity.tex", lines)
+    # Capacity, 15 s windows, session features, 600 s runs (second revision, r2cap_*): both
+    # placements at parallelism 1 on one broker, with the backlog growth from the delay slope (b)
+    # and from the sampled Kafka and model-service lag (b_lag). Both criteria must agree.
+    def capacity_rows(prefix: str) -> list[str]:
+        lines = []
+        blocks = [fam(f"{prefix}_embedded"), fam(f"{prefix}_external")]
+        for rate in sorted(set().union(*(b["rate"] for b in blocks))):
+            cells = []
+            for b in blocks:
+                r = b[b["rate"] == rate]
+                if r.empty:
+                    cells += ["--"] * 4
+                    continue
+                r = r.iloc[0]
+                flag = "" if r.sustainable else "$^{\\dagger}$"
+                cells += [f"{ms(r.proc_p50)}{flag}", ms(r.proc_p95), f"{r.slope + 0.0:.1f}".replace("-0.0", "0.0"),
+                          f"{r.lag_slope:.1f}".replace("-0.0", "0.0")]
+            lines.append(f"{rate:,} & " + " & ".join(cells))
+        return lines
+
+    write("rev_capacity.tex", capacity_rows("r2cap"))
+    # Same layout for the 1,800 s runs near the limit and for the unfiltered replay.
+    write("r2_long.tex", capacity_rows("r2long"))
+    write("r2_unf.tex", capacity_rows("r2unf"))
+    cap = g[g["family"].str.startswith("r2cap")]
+    agree = ((cap["slope_max"] < MAX_SLOPE) == (cap["lag_slope_max"] < MAX_SLOPE)).all()
+    print("capacity: delay-slope and lag criteria agree on every configuration:", agree)
+
+    def b1(x: float) -> str:
+        return f"{x + 0.0:.1f}".replace("-0.0", "0.0")
+
+    # Brokers and parallelism varied independently (r2sc_b{1,3}_p{1,4}), external placement,
+    # session features, 15 s windows, 600 s: per rate p50, backlog growth b, and TaskManager CPU.
+    sc = g[g["family"].str.match(r"r2sc_b\d")]
+    if len(sc):
+        lines = []
+        for (b, par), a in sc.groupby(["brokers", "parallelism"]):
+            cells = []
+            for rate in (4000, 6000, 8000):
+                r = a[a["rate"] == rate]
+                if r.empty:
+                    cells += ["--"] * 3
+                    continue
+                r = r.iloc[0]
+                flag = "" if r.sustainable else "$^{\\dagger}$"
+                cells += [f"{ms(r.proc_p50)}{flag}", b1(r.slope),
+                          f"{r.get('cpu_taskmanager', np.nan):.1f}/{r.get('cpu95_taskmanager', np.nan):.1f}"]
+            lines.append(f"{b} & {par} & " + " & ".join(cells))
+        write("r2_scale.tex", lines)
+
+    # State retention: 60 s against 1,800 s, session features, 600 s runs.
+    stt = g[g["family"].str.startswith("r2st")]
+    if len(stt):
+        lines = []
+        for (v, w, rate), a in stt.groupby(["variant", "window_s", "rate"]):
+            cells = []
+            for ttl in (60, 1800):
+                r = a[a["state_ttl_s"] == ttl]
+                if r.empty:
+                    cells += ["--"] * 4
+                    continue
+                r = r.iloc[0]
+                flag = "" if r.sustainable else "$^{\\dagger}$"
+                lat_p50, lat_p95 = (r.e2e_p50, r.e2e_p95) if w == 0 else (r.proc_p50, r.proc_p95)
+                cells += [f"{r.state_mb:.1f}", f"{r.ckpt_ms:,.0f}", f"{ms(lat_p50)}{flag}", ms(lat_p95)]
+            label = "per event" if w == 0 else f"{w}\\,s"
+            lines.append(f"{v.capitalize()} & {label} & {rate:,} & " + " & ".join(cells))
+        write("r2_state.tex", lines)
+
+    # Forced faults, per-event scoring at 1,000 ev/s on three brokers: every acknowledged event is
+    # reconciled against its decision (experiments/reconcile.py, run on the host).
+    ft = runs[runs["family"].str.startswith("r2ft") & runs.get("rc_expected", pd.Series(dtype=float)).notna()]
+    if len(ft):
+        lines = []
+        names = {"none": "None", "kill_tm": "Job restart", "kill_broker": "Broker lost",
+                 "kill_tm_broker": "Both"}
+        for v in ("external", "embedded"):
+            for f in names:
+                a = ft[(ft["variant"] == v) & (ft["fault"].fillna("none").replace("", "none") == f)]
+                if a.empty:
+                    continue
+                e = a["rc_expected"].sum()
+                lines.append(f"{v.capitalize()} & {names[f]} & {len(a)} & {int(a['job_restarts'].fillna(0).sum())} & "
+                             f"{int(e):,} & {int(a['rc_missing'].sum()):,} & {100 * a['rc_duplicate'].sum() / e:.1f} & "
+                             f"{100 * a['rc_late_1s'].sum() / e:.1f} & {100 * a['rc_late_10s'].sum() / e:.1f} & "
+                             f"{ms(a['rc_lat_p50_ms'].mean())} & {a['rc_lat_p99_ms'].mean() / 1000:.1f} & "
+                             f"{a['rc_lat_max_ms'].max() / 1000:.1f}")
+        write("r2_faults.tex", lines)
 
     # Checkpoint storage control, 3,000 ev/s.
     lines = []
@@ -202,10 +348,9 @@ def tables() -> None:
 
     pd.set_option("display.width", 250, "display.max_columns", 40, "display.max_rows", 200)
     print(g.round(2).to_string(index=False))
-    print("restarts in runs with file-system checkpoints:",
-          int(runs.loc[runs["storage"] == "filesystem", "restored"].sum()), "of",
-          int((runs["storage"] == "filesystem").sum()), "runs; duplicates:",
-          int(runs.loc[runs["storage"] == "filesystem", "duplicates"].sum()))
+    fs = runs[(runs["storage"] == "filesystem") & ~runs["fault"].fillna("").str.contains("kill_tm")]
+    print("restarts in runs with file-system checkpoints and no forced job restart:",
+          int(fs["restored"].sum()), "of", len(fs), "runs; duplicates:", int(fs["duplicates"].sum()))
     print("git_sha:", runs.groupby("source")["git_sha"].unique().to_dict())
 
 

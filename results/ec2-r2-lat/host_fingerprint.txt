@@ -1,0 +1,10 @@
+instance_id=i-0067f55bb1ce95d5e
+instance_type=m7i.4xlarge
+kernel=6.1.193-244.421.amzn2023.x86_64
+nproc=16
+mem_kb=64780600
+docker=Docker version 25.0.14, build 0bab007
+governor=unavailable
+cpufreq_available=no
+tenancy=default
+bootstrap_utc=2026-12-15T11:11:50Z

@@ -62,6 +62,9 @@ def compute_window(session_id: str, events: list[dict[str, Any]],
         "cm": cm,
         "friction_rate": friction_rate(repeat_view_cnt, n),
         "label_converts": int(events[0].get("label_converts", 0)),
+        # Unfiltered replay only: the window holds the purchase or an event after it, so its
+        # outcome is already observed. Scored for load, left out of training and accuracy.
+        "post_purchase": max(int(e.get("post_purchase", 0)) for e in events),
         "first_event_id": min(eids),
         "last_event_id": max(eids),
         "min_t_gen_ns": min(t_gen),

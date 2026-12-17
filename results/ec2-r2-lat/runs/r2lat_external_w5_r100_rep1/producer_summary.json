@@ -1,0 +1,16 @@
+{
+  "run_id": "r2lat_external_w5_r100_rep1",
+  "mode": "rate",
+  "target_rate": 100.0,
+  "compress": null,
+  "planned": 24000,
+  "dataset_passes": 1.0,
+  "sent": 24000,
+  "delivery_errors": 0,
+  "undelivered": 0,
+  "wall_s": 239.991237013,
+  "achieved_rate": 100.00365137790408,
+  "warmup_s": 30.0,
+  "acks": "all",
+  "linger_ms": 5
+}

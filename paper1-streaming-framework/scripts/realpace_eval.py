@@ -155,6 +155,7 @@ def main() -> int:
                     help="window lengths in s; 0 = per event (session-so-far features only)")
     ap.add_argument("--seeds", type=int, nargs="+", default=[42, 1, 2, 3, 4],
                     help="seeds of the adaptive tree; the plain tree has no random part")
+    ap.add_argument("--tag", default="realpace", help="output file prefix in generated/")
     args = ap.parse_args()
 
     replay = pd.read_parquet(args.replay)
@@ -182,16 +183,16 @@ def main() -> int:
                 runs.append({"window_s": ws, "features": name, "learner": learner, "seed": seed,
                              "auc": auc(y, p), "pr_auc": pr_auc(y, p), **tree_stats(model)})
                 print(runs[-1], flush=True)
-                pd.DataFrame(runs).to_csv(os.path.join(OUT, "realpace_runs.csv"), index=False)
+                pd.DataFrame(runs).to_csv(os.path.join(OUT, f"{args.tag}_runs.csv"), index=False)
         rows.append(row)
     res, rr = pd.DataFrame(rows), pd.DataFrame(runs)
-    res.to_csv(os.path.join(OUT, "realpace.csv"), index=False)
+    res.to_csv(os.path.join(OUT, f"{args.tag}.csv"), index=False)
 
     def aucs(ws: int, name: str, learner: str) -> list:
         m = (rr["window_s"] == ws) & (rr["features"] == name) & (rr["learner"] == learner)
         return rr.loc[m, "auc"].tolist()
 
-    with open(os.path.join(OUT, "realpace.tex"), "w") as fh:
+    with open(os.path.join(OUT, f"{args.tag}.tex"), "w") as fh:
         for r in res.itertuples():
             ws = r.window_s
             fh.write(f"{ws if ws else 'per event'} & {r.records:,} & "

@@ -108,7 +108,7 @@ submit_flink_job() {
     /opt/flink/bin/flink run -d -py /opt/rtbi/processor/flink_job.py \
       --bootstrap "${BOOTSTRAP_SERVERS:-kafka:9092}" --window-s "$window_s" --variant "$variant" \
       --parallelism "$parallelism" --checkpoint-ms "$ckpt_ms" --features "${FEATURES:-window}" \
-      --checkpoint-storage "${CKPT_STORAGE:-filesystem}"
+      --checkpoint-storage "${CKPT_STORAGE:-filesystem}" --state-ttl-s "${STATE_TTL_S:-60}"
   sleep 20   # let the job reach RUNNING and the consumer group stabilise
 }
 
@@ -133,14 +133,36 @@ one_run() {
   [[ "$variant" == "external" ]] && { docker compose --profile external up -d oml; sleep 5; }
 
   # FAULT=kill_broker: one of the three brokers is killed (SIGKILL) 120 s in and stays down.
-  if [[ "${FAULT:-}" == "kill_broker" ]]; then
-    ( sleep "${FAULT_AT:-120}"; log "killing broker kafka2"
-      docker compose --profile cluster kill kafka2 || true ) &
-  fi
+  # FAULT=kill_tm: the Flink TaskManager is killed 120 s in and started again 10 s later, so
+  # the job recovers from its last file-system checkpoint. kill_tm_broker: both, 30 s apart.
+  case "${FAULT:-}" in
+    kill_broker|kill_tm_broker)
+      ( sleep "${FAULT_AT:-120}"; log "killing broker kafka2"
+        docker compose --profile cluster kill kafka2 || true ) & ;;
+  esac
+  case "${FAULT:-}" in
+    kill_tm|kill_tm_broker)
+      local tm_at=$(( ${FAULT_AT:-120} + $([[ "${FAULT}" == kill_tm_broker ]] && echo 30 || echo 0) ))
+      ( sleep "$tm_at"; log "killing the Flink TaskManager"
+        docker compose --profile flink kill taskmanager || true; sleep 10
+        docker compose --profile flink up -d taskmanager || true ) & ;;
+  esac
+  # Direct backlog and throughput (lag.csv) and per-container CPU and memory (stats.csv).
+  docker rm -f rtbi-sampler >/dev/null 2>&1 || true
+  docker compose --profile offline run -d --rm --name "rtbi-sampler" -v "$HERE:/experiments:ro" \
+    analyze python /experiments/sampler.py --bootstrap "${BOOTSTRAP_SERVERS:-kafka:9092}" \
+      --out "/runs/$run_id" >/dev/null || log "sampler did not start for $run_id"
+  ( set +e +o pipefail; while :; do
+      docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' 2>/dev/null \
+        | sed "s/^/$(date +%s),/" >> "$RUNS_DIR/$run_id/stats.csv"; sleep 3
+    done ) &
+  local stats_pid=$!
   docker compose --profile load run --rm producer
 
   log "draining (window=${window_s}s, waiting $((window_s * 3 + 30))s)"
   sleep $((window_s * 3 + 30))
+  kill "$stats_pid" 2>/dev/null || true
+  docker stop -t 10 rtbi-sampler >/dev/null 2>&1 || true
   # The collector writes its file on SIGTERM. A long high-rate run holds millions of decisions,
   # and the default 10 s grace killed it mid-write, so give it time.
   docker compose stop -t 900 collector >/dev/null
@@ -160,13 +182,23 @@ one_run() {
                    --argjson par "$parallelism" --argjson ck "$ckpt_ms" \
                    --arg git "$GIT_SHA" --arg camp "$CAMPAIGN_ID" \
                    --arg f "${FEATURES:-window}" --arg loop "${LOOP:-0}" \
-                   --arg cs "${CKPT_STORAGE:-filesystem}" \
+                   --arg cs "${CKPT_STORAGE:-filesystem}" --arg ttl "${STATE_TTL_S:-60}" \
+                   --arg replay "${REPLAY:-/data/prepped/replay.parquet}" \
+                   --arg lr "${LABEL_RELEASE:-signal}" \
                    --arg brokers "${CLUSTER:+3}" --arg fault "${FAULT:-}" --argjson dur "$duration" \
                    '{processor:$p,variant:$v,window_s:$w,rate:$r,mode:$m,
                      parallelism:$par,checkpoint_ms:$ck,git_sha:$git,campaign:$camp,
                      features:$f,loop:$loop,brokers:($brokers|if .=="" then 1 else 3 end),
-                     fault:$fault,duration_s:$dur,checkpoint_storage:$cs}')" \
+                     fault:$fault,duration_s:$dur,checkpoint_storage:$cs,
+                     state_ttl_s:($ttl|tonumber),replay:$replay,label_release:$lr}')" \
     > "$RUNS_DIR/$run_id/analyze.log" 2>&1 || log "analyze failed for $run_id (see analyze.log)"
+  # Small per-run summaries, so the raw parquets can stay in S3: the backlog digest and, for
+  # per-event runs, the record-by-record reconciliation of expected and collected decisions.
+  docker compose --profile offline run --rm -v "$HERE:/experiments:ro" \
+    -v "$ROOT/paper1-streaming-framework/scripts:/p1scripts:ro" analyze \
+    sh -c "python /p1scripts/revision_tables.py digest /runs/$run_id; \
+           [ $window_s -eq 0 ] && python /experiments/reconcile.py /runs/$run_id || true" \
+    >> "$RUNS_DIR/$run_id/analyze.log" 2>&1 || log "digest failed for $run_id"
 
   save_diag "$run_id"
   stack_down
@@ -259,6 +291,111 @@ campaign_cluster() {
     fi
     for rate in ${RATES:-4000 6000 8000 10000}; do
       LOOP=1 one_run "clu_p4_r${rate}_rep${rep}" 15 external "$rate" rate 600 4 30000 flink
+    done
+  done
+}
+
+# ---- Revision for Systems (systems-4774024), reviewer 2. Every run now carries the window's
+# due time (S3/S3b), lag.csv and stats.csv.
+
+# Latency grid again with the due-time stamp (Tables 4-5, Fig. 2 on consistent boundaries).
+campaign_r2_lat() {
+  local rep variant w rate
+  export LOOP=1 FEATURES=window
+  for rep in $(seq 1 3); do
+    for variant in external embedded; do
+      for w in 5 15 30 60; do
+        for rate in 100 1000 10000; do
+          one_run "r2lat_${variant}_w${w}_r${rate}_rep${rep}" "$w" "$variant" "$rate" rate 240 1 30000 flink
+        done
+      done
+    done
+  done
+}
+
+# Capacity (session features, 15 s windows, 600 s), both placements.
+campaign_r2_cap() {
+  local rep variant rate
+  export FEATURES=session LOOP=1
+  for rep in $(seq 1 3); do
+    for variant in external embedded; do
+      for rate in 2000 3000 4000 5000 6000 8000 10000; do
+        one_run "r2cap_${variant}_w15_r${rate}_rep${rep}" 15 "$variant" "$rate" rate 600 1 30000 flink
+      done
+    done
+  done
+}
+
+# Replication and parallelism varied one at a time (external placement): brokers 1|3 x p 1|4.
+campaign_r2_scale() {
+  local rep b par rate
+  export FEATURES=session LOOP=1
+  for rep in $(seq 1 3); do
+    for b in 1 3; do
+      for par in 1 4; do
+        for rate in 4000 6000 8000; do
+          ( [[ $b == 3 ]] && cluster_on
+            one_run "r2sc_b${b}_p${par}_r${rate}_rep${rep}" 15 external "$rate" rate 600 "$par" 30000 flink )
+        done
+      done
+    done
+  done
+}
+
+# Session-state retention: 60 s against 1,800 s (never expires within a run), 600 s runs.
+campaign_r2_state() {
+  local rep variant ttl
+  export FEATURES=session LOOP=1
+  for rep in $(seq 1 3); do
+    for variant in external embedded; do
+      for ttl in 60 1800; do
+        export STATE_TTL_S=$ttl
+        one_run "r2st_${variant}_t${ttl}_w15_r1000_rep${rep}" 15 "$variant" 1000 rate 600 1 30000 flink
+        one_run "r2st_${variant}_t${ttl}_w15_r4000_rep${rep}" 15 "$variant" 4000 rate 600 1 30000 flink
+        one_run "r2st_${variant}_t${ttl}_w0_r1000_rep${rep}" 0 "$variant" 1000 rate 600 1 30000 flink
+      done
+    done
+  done
+  export STATE_TTL_S=60
+}
+
+# Forced recovery and broker loss, per-event scoring so every decision can be reconciled; then
+# 30-minute runs near each placement's capacity.
+campaign_r2_long() {
+  local rep variant fault rate
+  export FEATURES=session LOOP=1
+  for rep in $(seq 1 3); do
+    for variant in external embedded; do
+      for fault in none kill_tm kill_broker kill_tm_broker; do
+        ( cluster_on; [[ $fault == none ]] || export FAULT=$fault
+          one_run "r2ft_${variant}_${fault}_w0_r1000_rep${rep}" 0 "$variant" 1000 rate 240 1 30000 flink )
+      done
+    done
+  done
+  for rep in 1 2; do
+    for rate in 5000 6000; do
+      one_run "r2long_embedded_w15_r${rate}_rep${rep}" 15 embedded "$rate" rate 1800 1 30000 flink
+    done
+    for rate in 8000 10000; do
+      one_run "r2long_external_w15_r${rate}_rep${rep}" 15 external "$rate" rate 1800 1 30000 flink
+    done
+  done
+}
+
+# Unfiltered traffic: single-event sessions kept, purchases and later events kept (flagged).
+campaign_r2_unf() {
+  local rep variant rate
+  if [[ ! -f "$DATA_DIR/prepped_unf/replay.parquet" ]]; then
+    docker compose --profile offline run --rm prep python prep/prepare_retailrocket.py \
+      --events /data/raw/events.csv --out-dir /data/prepped_unf --min-session-events 1 \
+      --keep-post-purchase
+  fi
+  export FEATURES=session LOOP=1 REPLAY=/data/prepped_unf/replay.parquet
+  for rep in $(seq 1 3); do
+    for variant in external embedded; do
+      for rate in 1000 4000 6000 8000 10000; do
+        one_run "r2unf_${variant}_w15_r${rate}_rep${rep}" 15 "$variant" "$rate" rate 600 1 30000 flink
+      done
     done
   done
 }
@@ -394,6 +531,16 @@ case "$CAMPAIGN" in
            for c in capacity-external cluster; do bash "$0" "$c" || log "$c failed"; sleep 180; done; exit 0 ;;
   rev-a) for c in ckpt-check session latency-redo capacity-embedded; do bash "$0" "$c" || log "$c failed"; sleep 180; done; exit 0 ;;
   rev-b) for c in cluster capacity-external; do bash "$0" "$c" || log "$c failed"; sleep 180; done; exit 0 ;;
+  r2-lat) campaign_r2_lat ;;
+  r2-cap) campaign_r2_cap ;;
+  r2-scale) campaign_r2_scale ;;
+  r2-state) campaign_r2_state ;;
+  r2-long) campaign_r2_long ;;
+  r2-unf) campaign_r2_unf ;;
+  smoke-r2w) FEATURES=window one_run r2smoke_win 5 embedded 200 rate 60 1 10000 flink
+             FEATURES=session one_run r2smoke_ses 5 external 200 rate 60 1 10000 flink ;;
+  smoke-r2) FEATURES=session LOOP=1 FAULT=kill_tm FAULT_AT=40 \
+            one_run r2smoke_event 0 external 200 rate 90 1 10000 flink ;;
   failure) campaign_failure ;;
   smoke)   campaign_smoke ;;
   smoke-flink) campaign_smoke_flink ;;

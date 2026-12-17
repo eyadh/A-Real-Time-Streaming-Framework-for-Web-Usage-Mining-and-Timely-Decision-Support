@@ -7,7 +7,8 @@ Latency decomposition (all stamps from one monotonic clock on one host):
 
   S1 ingest        t_ack        - t_gen           produce -> broker ack
   S2 transport_in  t_seen       - t_ack           broker -> stream processor first touch
-  S3 structural    t_win_close  - t_seen          waiting for the window to close
+  S3 structural    t_win_sched  - t_seen          waiting until the window is due to close
+  S3b callback     t_win_close  - t_win_sched     due -> the window callback runs (operator queue)
   S4 aggregate     t_feat_emit  - t_win_close     window function + serialization
   S5 transport_ml  t_infer_start- t_feat_emit     features -> model (Kafka hop if external)
   S6 inference     t_infer_done - t_infer_start   predict + delayed-label train
@@ -39,7 +40,7 @@ PCTS = [50, 90, 95, 99, 99.9]
 S2_CLAMP_NS = 1_000_000  # S2 tolerance: ack/fetch race, see build()
 
 STAGES = [
-    "s1_ingest", "s2_transport_in", "s3_structural", "s4_aggregate",
+    "s1_ingest", "s2_transport_in", "s3_structural", "s3b_callback", "s4_aggregate",
     "s5_transport_ml", "s6_inference", "s7_decide_emit", "s8_transport_out",
 ]
 
@@ -81,7 +82,17 @@ def build(decisions: pd.DataFrame, ledger: pd.DataFrame) -> pd.DataFrame:
     ack = df["first_ack_ns"].where(~df["s2_clamped"], df["min_t_seen_ns"])
     df["s1_ingest"] = (ack - df["first_gen_ns"]) * ns_ms
     df["s2_transport_in"] = (df["min_t_seen_ns"] - ack) * ns_ms
-    df["s3_structural"] = (df["t_win_close_ns"] - df["min_t_seen_ns"]) * ns_ms
+    # S3 ends when the window is due, not when its callback runs: the wait between the two is
+    # queueing inside the operator (other sessions' callbacks, inline scoring) and is a system
+    # cost, so it belongs to processing time. Runs before the due-time stamp have no
+    # t_win_sched_ns and keep the old boundary (S3b = 0). An event that reached the operator
+    # after its window fell due (late callback) has no window wait.
+    sched = df["t_win_sched_ns"] if "t_win_sched_ns" in df else df["t_win_close_ns"]
+    due = np.maximum(sched.fillna(df["t_win_close_ns"]), df["min_t_seen_ns"])
+    due = np.minimum(due, df["t_win_close_ns"])
+    df["s3_structural"] = (due - df["min_t_seen_ns"]) * ns_ms
+    df["s3b_callback"] = (df["t_win_close_ns"] - due) * ns_ms
+    df["s3_close_old"] = (df["t_win_close_ns"] - df["min_t_seen_ns"]) * ns_ms
     df["s3_structural_last"] = (df["t_win_close_ns"] - df["max_t_seen_ns"]) * ns_ms
     df["s4_aggregate"] = (df["t_feat_emit_ns"] - df["t_win_close_ns"]) * ns_ms
     df["s5_transport_ml"] = (df["t_infer_start_ns"] - df["t_feat_emit_ns"]) * ns_ms
@@ -160,7 +171,8 @@ def main() -> int:
         print(json.dumps(report, indent=2))
         return 0
 
-    for col in STAGES + ["s3_structural_last", "e2e_worst", "e2e_best", "processing_only"]:
+    for col in STAGES + ["s3_structural_last", "s3_close_old", "e2e_worst", "e2e_best",
+                         "processing_only"]:
         report["latency_ms"][col] = pct_table(valid[col])
 
     if "action" in valid:
@@ -172,8 +184,12 @@ def main() -> int:
             if "adwin_n_detections" in valid else -1,
         }
     if "label_converts" in valid and "prob_high_intent" in valid:
-        y = valid["label_converts"].to_numpy()
-        p = valid["prob_high_intent"].to_numpy()
+        scored = valid
+        if "post_purchase" in valid:   # unfiltered replay: outcome already observed
+            scored = valid[valid["post_purchase"].fillna(0) == 0]
+            report["counts"]["post_purchase_excluded_from_auc"] = int(len(valid) - len(scored))
+        y = scored["label_converts"].to_numpy()
+        p = scored["prob_high_intent"].to_numpy()
         if 0 < y.sum() < len(y):
             order = np.argsort(p)
             ranks = np.empty_like(order, dtype=float)

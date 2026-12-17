@@ -82,3 +82,7 @@ paper3-decision-thresholds/*.spl
 paper3-decision-thresholds/*.synctex.gz
 paper3-decision-thresholds/main.pdf
 .venv-paper1/
+paper1-streaming-framework/main-diff.*
+# Plan/apply transcripts carry account details: keep local.
+terraform/*.plan.txt
+terraform/*.apply.txt

@@ -21,7 +21,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from common.inference import build_model, infer_and_decide  # noqa: E402
+from common.inference import build_model, infer_and_decide, new_pending  # noqa: E402
 from common.schema import TOPIC_DECISIONS, TOPIC_FEATURES  # noqa: E402
 
 
@@ -51,7 +51,7 @@ def main() -> int:
                          "compression.type": "lz4"})
 
     model, adwin, counter = build_model(seed=args.seed)
-    pending: list = []
+    pending = None   # built from the first record's window length
     n = 0
     last = time.monotonic()
 
@@ -68,6 +68,8 @@ def main() -> int:
 
             rec = json.loads(msg.value())
             rec["t_oml_recv_ns"] = time.monotonic_ns()
+            if pending is None:
+                pending = new_pending(rec.get("window_ms", 0) / 1000)
             out = infer_and_decide(model, adwin, pending, rec, args.label_delay, counter)
             out["variant"] = "external"
             producer.produce(TOPIC_DECISIONS, key=out["session_id"].encode(),

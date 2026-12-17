@@ -26,10 +26,11 @@ import numpy as np
 import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RUNS = os.path.join(ROOT, "results", "ec2-latency")
+# r2lat_*: the latency grid of the second revision (see latency_tables.py). Each run keeps its
+# e2e_best distribution as 401 quantiles in results/digest.json, so no parquet is needed.
+RUNS = os.path.join(ROOT, "results", "ec2-r2-lat", "runs")
 OUT = os.path.join(ROOT, "paper1-streaming-framework", "generated")
-RERUNS = os.path.join(ROOT, "results", "ec2-rev-a")   # lat2_*: see latency_tables.py
-RUN_RE = re.compile(r"lat(2?)_(embedded|external)_w(\d+)_r(\d+)_rep(\d+)$")
+RUN_RE = re.compile(r"r2lat_(embedded|external)_w(\d+)_r(\d+)_rep(\d+)$")
 
 
 def gaps_ms(replay: pd.DataFrame, converting: bool | None) -> np.ndarray:
@@ -57,26 +58,13 @@ def main() -> int:
     final_share = n_sessions / len(replay)
 
     lat: dict[tuple, list[np.ndarray]] = {}
-    for run_dir in sorted(glob.glob(os.path.join(RERUNS, "lat2_*"))):
-        # a rerun keeps the e2e_best distribution as 401 quantiles in its digest
+    for run_dir in sorted(glob.glob(os.path.join(RUNS, "r2lat_*"))):
         m = RUN_RE.search(run_dir)
         dig = os.path.join(run_dir, "results", "digest.json")
         if m and os.path.exists(dig):
-            _, variant, w, r, _ = m.groups()
+            variant, w, r, _ = m.groups()
             lat.setdefault((variant, int(w), int(r)), []).append(
                 np.array(json.load(open(dig))["e2e_best_q"]))
-    rerun_cells = set(lat)
-    for run_dir in sorted(glob.glob(os.path.join(RUNS, "lat_*"))):
-        m = RUN_RE.search(run_dir)
-        files = glob.glob(os.path.join(run_dir, "results", "latency_*.parquet"))
-        if not m or not files:
-            continue
-        _, variant, w, r, _ = m.groups()
-        if (variant, int(w), int(r)) in rerun_cells:
-            continue
-        df = pd.read_parquet(files[0], columns=["e2e_best", "is_warmup", "join_ok", "stage_sane"])
-        ok = df["join_ok"] & df["stage_sane"] & ~df["is_warmup"]
-        lat.setdefault((variant, int(w), int(r)), []).append(df.loc[ok, "e2e_best"].to_numpy())
 
     rows = []
     for (variant, w, r), parts in sorted(lat.items()):

@@ -10,7 +10,8 @@ variable "campaign" {
   description = "latency | ceiling | failure | smoke | paper2 (offline learner sweep, no Flink) | session | capacity-embedded | capacity-external | cluster | rev-a | rev-b"
   validation {
     condition = contains(["latency", "ceiling", "failure", "smoke", "paper2", "session",
-    "capacity-embedded", "capacity-external", "cluster", "ckpt-check", "latency-redo", "rev-a", "rev-b", "topup-a", "topup-b"], var.campaign)
+    "capacity-embedded", "capacity-external", "cluster", "ckpt-check", "latency-redo", "rev-a", "rev-b", "topup-a", "topup-b",
+    "r2-lat", "r2-cap", "r2-scale", "r2-state", "r2-long", "r2-unf"], var.campaign)
     error_message = "campaign must be one of: latency, ceiling, failure, smoke, paper2, session, capacity-embedded, capacity-external, cluster, rev-a, rev-b."
   }
 }

@@ -44,15 +44,20 @@ def sessionize(df: pd.DataFrame, timeout_s: int) -> pd.DataFrame:
     return df
 
 
-def truncate_and_label(df: pd.DataFrame) -> pd.DataFrame:
+def truncate_and_label(df: pd.DataFrame, truncate: bool = True) -> pd.DataFrame:
     """Label = session ends in a transaction. Truncate at the FIRST transaction so that
-    every retained window predicts a strictly future event."""
+    every retained window predicts a strictly future event. With truncate=False (the
+    unfiltered replay) every event stays and post_purchase marks the purchase and what follows
+    it; those records are processed but neither trained on nor scored."""
     is_txn = df["event"].eq("transaction")
     df["_txn_ts"] = df["timestamp"].where(is_txn)
     first_txn = df.groupby("session_id", sort=False)["_txn_ts"].transform("min")
     df["label_converts"] = first_txn.notna().astype("int8")
     df["_first_txn_ts"] = first_txn  # kept for the session_labels sidecar (Paper 2 label timing)
     keep = first_txn.isna() | (df["timestamp"] < first_txn)
+    df["post_purchase"] = (~keep).astype("int8")
+    if not truncate:
+        keep = pd.Series(True, index=df.index)
     df = df.loc[keep].drop(columns=["_txn_ts"]).reset_index(drop=True)
     return df
 
@@ -75,7 +80,7 @@ def sha256_of(path: str) -> str:
 
 def prepare(df: pd.DataFrame, out_dir: str, source: str, min_session_events: int,
             max_sessions: int, seed: int, extra_cols: tuple[str, ...] = (),
-            extra_manifest: dict | None = None) -> dict:
+            extra_manifest: dict | None = None, truncate: bool = True) -> dict:
     """Raw (timestamp, visitorid, event, itemid[, extra_cols]) -> replay.parquet,
     session_labels.parquet, manifest.json. Shared with prep/prepare_rees46.py so both datasets
     get identical session, label and replay-order semantics."""
@@ -85,7 +90,7 @@ def prepare(df: pd.DataFrame, out_dir: str, source: str, min_session_events: int
     df = sessionize(df, SESSION_TIMEOUT_S)
     n_sessions_raw = df["session_id"].nunique()
 
-    df = truncate_and_label(df)
+    df = truncate_and_label(df, truncate)
     df = mark_repeat_views(df)
 
     sizes = df.groupby("session_id", sort=False).size()
@@ -109,6 +114,8 @@ def prepare(df: pd.DataFrame, out_dir: str, source: str, min_session_events: int
 
     cols = ["event_id", "cid", "session_id", "seq_in_session", "event_type", "url_category",
             "itemid", "ts_event_ms", "is_repeat_view", "label_converts"] + list(extra_cols)
+    if not truncate:
+        cols.append("post_purchase")
     out = df[cols]
 
     out_path = os.path.join(out_dir, "replay.parquet")
@@ -144,6 +151,7 @@ def prepare(df: pd.DataFrame, out_dir: str, source: str, min_session_events: int
         "ts_span_ms": [int(out["ts_event_ms"].min()), int(out["ts_event_ms"].max())],
         "session_timeout_s": SESSION_TIMEOUT_S,
         "min_session_events": min_session_events,
+        "truncated_at_first_purchase": truncate,
         "max_sessions": max_sessions,
         "sha256": sha256_of(out_path),
         "labels_sha256": sha256_of(labels_path),
@@ -163,6 +171,8 @@ def main() -> int:
     ap.add_argument("--max-sessions", type=int, default=0,
                     help="0 = all. Use a cap for smoke tests only, never for paper runs.")
     ap.add_argument("--seed", type=int, default=20260101)
+    ap.add_argument("--keep-post-purchase", action="store_true",
+                    help="unfiltered replay: keep the purchase and later events (flagged)")
     args = ap.parse_args()
 
     df = pd.read_csv(
@@ -171,7 +181,8 @@ def main() -> int:
         usecols=["timestamp", "visitorid", "event", "itemid"],
     )
     manifest = prepare(df, args.out_dir, "RetailRocket ecommerce-dataset events.csv",
-                       args.min_session_events, args.max_sessions, args.seed)
+                       args.min_session_events, args.max_sessions, args.seed,
+                       truncate=not args.keep_post_purchase)
 
     print(json.dumps(manifest, indent=2))
     if args.max_sessions > 0:

@@ -137,6 +137,30 @@ For reportable tail latency set `-var tenancy=dedicated`; for headline p99.9 fig
 governor to `performance`, stops `chronyd`, and writes `/opt/host_fingerprint.txt` — put that
 fingerprint in the paper.
 
+## Revision campaigns (Systems, first round)
+
+Six campaigns answer the reviewers' measurement requests. Pass the name as `-var campaign=...`;
+each is a function in `experiments/run_campaign.sh`, and its reports are in `results/ec2-<name>/`.
+
+| Campaign | What it measures | Paper |
+|---|---|---|
+| `r2-lat` | latency grid with the window-close split (S3 structural, S3b callback queue) | Tables 5, 9; Fig. 2 |
+| `r2-cap` | capacity, delay slope checked against sampled Kafka consumer lag | Table 6 |
+| `r2-long` | 10 and 30 min runs near capacity; forced faults with decision reconciliation | Tables 6, 18 |
+| `r2-scale` | brokers and Flink parallelism varied independently, with CPU use | Table 7 |
+| `r2-state` | session state kept 60 s against 1,800 s: state size, checkpoint cost, latency | Table 15 |
+| `r2-unf` | capacity on unfiltered traffic (`prep --keep-post-purchase`) | Table 6 |
+
+Every run also writes `lag.csv` (`experiments/sampler.py`: topic end offsets, Flink pending
+records, model-service backlog every 2 s) and `stats.csv` (container CPU and memory); per-event
+runs write `results/reconcile.json` (`experiments/reconcile.py`: acknowledged events against
+decision IDs, reporting missing, duplicate and late). Labels are released by observed signal
+(purchase or session timeout, `common/inference.py::LabelBuffer`); `LABEL_RELEASE=positional`
+restores the original fixed lag. Offline analyses: `paper1-streaming-framework/scripts/r2_timeliness.py`
+(paired real-pace timeliness, Table 8), `r2_drift.py` (controlled drift, Table 12),
+`realpace_eval.py --tag r2_realpace_unf` (Table 11) and `oml_compare.py` (block bootstrap,
+Table 10). `revision_tables.py` builds the remaining tables from the run digests.
+
 ## Phase 2 handoff
 
 `analyze.py --emit-phase2` writes `results/phase2/{features.parquet, manifest.json}`:

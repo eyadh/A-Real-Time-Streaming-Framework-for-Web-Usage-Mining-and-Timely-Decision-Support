@@ -106,13 +106,25 @@ def main() -> int:
     ap.add_argument("run_dirs", nargs="+")
     ap.add_argument("--seeds", type=int, nargs="+", default=[42, 1, 2, 3, 4, 5, 6, 7, 8, 9],
                     help="seeds of the learners that have a random part (SEEDED)")
-    ap.add_argument("--boot", type=int, default=300, help="bootstrap resamples for the AUC difference")
+    ap.add_argument("--boot", type=int, default=1000, help="bootstrap resamples for the AUC difference")
+    ap.add_argument("--block", type=int, nargs="+", default=[2000, 500, 5000],
+                    help="block lengths (records) of the moving-block bootstrap; the first is reported")
     ap.add_argument("--tag", default="oml_compare")
     ap.add_argument("--label-release", choices=["session-end", "positional"], default="session-end")
+    ap.add_argument("--from-csv", action="store_true",
+                    help="rebuild the table from <tag>_runs.csv and <tag>_ci.csv without recomputing")
+    ap.add_argument("--cost-from", help="runs CSV whose us_per_record gives the cost column "
+                    "(a measurement taken without other jobs on the machine)")
     args = ap.parse_args()
+    if args.from_csv:
+        res = pd.read_csv(os.path.join(OUT, f"{args.tag}_runs.csv"))
+        c = pd.read_csv(os.path.join(OUT, f"{args.tag}_ci.csv"))
+        c = c[c["block"] == args.block[0]]
+        return write_table(res, dict(zip(c["learner"], zip(c["dauc_lo"], c["dauc_hi"]))), args)
 
     rows = []
-    preds: dict = {}   # (run, learner) -> (labels, scores) at the first seed, for the bootstrap
+    preds: dict = {}   # (run, learner) -> {seed: scores}, for the bootstrap
+    labels: dict = {}
     for run_dir in args.run_dirs:
         run = os.path.basename(run_dir.rstrip("/"))
         df = pd.read_parquet(os.path.join(run_dir, "results", "phase2", "features.parquet"))
@@ -127,8 +139,8 @@ def main() -> int:
                 if s == args.seeds[0] or n in SEEDED]
         for seed, name, model in todo:
             probs, us = replay(model, xs, ys, rel)
-            if seed == args.seeds[0]:
-                preds[(run, name)] = (ys, probs)
+            preds.setdefault((run, name), {})[seed] = probs
+            labels[run] = ys
             pc = np.clip(probs, 1e-7, 1 - 1e-7)
             rows.append({
                 "run": run, "learner": name, "seed": seed, "n": len(ys),
@@ -148,30 +160,50 @@ def main() -> int:
     res.to_csv(os.path.join(OUT, f"{args.tag}_runs.csv"), index=False)
 
     order = list(learners(args.seeds[0]))
+
+    # AUC difference to the deployed learner with a 95% interval from a paired moving-block
+    # bootstrap. Records are not independent: the records of one session share a label and
+    # consecutive predictions share the evolving model, so contiguous blocks of the stream are
+    # resampled (circularly, with replacement), the same blocks for both learners. Each
+    # resample also draws a seed for every learner with a random part, so the interval covers
+    # seed-to-seed variation. The difference is averaged over the streams.
+    run_names = sorted({r for r, _ in preds})
+    ci_rows, ci = [], {}
+    for block in args.block:
+        rng = np.random.default_rng(0)
+        diffs = {name: [] for name in order if name != DEPLOYED}
+        for _ in range(args.boot):
+            d = {name: 0.0 for name in diffs}
+            for run in run_names:
+                ys = labels[run]
+                n = len(ys)
+                starts = rng.integers(n, size=-(-n // block))
+                idx = ((starts[:, None] + np.arange(block)[None, :]) % n).ravel()[:n]
+                def draw(name):
+                    seeds = list(preds[(run, name)])
+                    return preds[(run, name)][seeds[rng.integers(len(seeds))]][idx]
+                ref = auc(ys[idx], draw(DEPLOYED))
+                for name in diffs:
+                    d[name] += (auc(ys[idx], draw(name)) - ref) / len(run_names)
+            for name in diffs:
+                diffs[name].append(d[name])
+        for name, v in diffs.items():
+            lo, hi = np.percentile(v, [2.5, 97.5])
+            ci_rows.append({"learner": name, "block": block, "dauc_lo": lo, "dauc_hi": hi,
+                            "share_above_0": float(np.mean(np.array(v) > 0))})
+            if block == args.block[0]:
+                ci[name] = (lo, hi)
+    pd.DataFrame(ci_rows).to_csv(os.path.join(OUT, f"{args.tag}_ci.csv"), index=False)
+    return write_table(res, ci, args)
+
+
+def write_table(res: pd.DataFrame, ci: dict, args) -> int:
+    order = list(learners(args.seeds[0]))
     g = res.groupby("learner").agg(
         auc_m=("auc", "mean"), auc_s=("auc", "std"), pr=("pr_auc", "mean"), ll=("log_loss", "mean"),
         brier=("brier", "mean"), us=("us_per_record", "mean")).reindex(order)
-
-    # AUC difference to the deployed learner with a 95% interval: records are resampled with
-    # replacement inside each stream (the same resample for both learners), and the difference
-    # is averaged over the streams.
-    run_names = sorted({r for r, _ in preds})
-    rng = np.random.default_rng(0)
-    diffs = {name: [] for name in order if name != DEPLOYED}
-    for _ in range(args.boot):
-        d = {name: 0.0 for name in diffs}
-        for run in run_names:
-            ys, base = preds[(run, DEPLOYED)]
-            idx = rng.integers(len(ys), size=len(ys))
-            ref = auc(ys[idx], base[idx])
-            for name in diffs:
-                d[name] += (auc(ys[idx], preds[(run, name)][1][idx]) - ref) / len(run_names)
-        for name in diffs:
-            diffs[name].append(d[name])
-    ci = {name: np.percentile(v, [2.5, 97.5]) for name, v in diffs.items()}
-    pd.DataFrame([{"learner": n, "dauc_lo": lo, "dauc_hi": hi} for n, (lo, hi) in ci.items()]
-                 ).to_csv(os.path.join(OUT, f"{args.tag}_ci.csv"), index=False)
-
+    if args.cost_from:
+        g["us"] = pd.read_csv(args.cost_from).groupby("learner")["us_per_record"].mean().reindex(order)
     with open(os.path.join(OUT, f"{args.tag}.tex"), "w") as fh:
         for name, r in g.iterrows():
             sd = 0.0 if np.isnan(r.auc_s) else r.auc_s
@@ -179,7 +211,7 @@ def main() -> int:
             fh.write(f"{name} & {r.auc_m:.3f} $\\pm$ {sd:.3f} & {d} & {r.pr:.3f} & {r.ll:.4f} & "
                      f"{r.brier:.4f} & {r.us:.1f} \\\\\n")
     print(g.round(4).to_string())
-    print({k: v.round(4).tolist() for k, v in ci.items()})
+    print({k: [round(float(x), 4) for x in v] for k, v in ci.items()})
     return 0
 
 

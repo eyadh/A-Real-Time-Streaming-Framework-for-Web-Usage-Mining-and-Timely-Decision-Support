@@ -98,7 +98,22 @@ def simulate(replay_path: str, out_dir: str, window_s: int = 2, rate: float = 50
     return len(ledger_rows), len(decisions)
 
 
+def check_label_buffer() -> None:
+    """Labels leave the buffer on an observed purchase or after the idle timeout, not before."""
+    from common.inference import LabelBuffer
+    b = LabelBuffer(timeout_s=1.0)
+    s = 1_000_000_000
+    assert b.add("a", {"f": 1}, 0, 0, False) == []
+    assert b.add("b", {"f": 2}, 0, s // 2, False) == []
+    assert b.add("a", {"f": 3}, 0, s // 2, False) == []          # a is open again
+    assert b.add("c", None, 1, s // 2 + 1, True) == []           # purchase of an unseen session
+    assert b.add("b", None, 1, s, True) == [({"f": 2}, 1)]       # b's purchase seen: released as 1
+    assert b.expired(s + s // 2 - 1) == []                       # a idle just under 1 s
+    assert b.expired(s + s // 2) == [({"f": 1}, 0), ({"f": 3}, 0)]
+
+
 def main() -> int:
+    check_label_buffer()
     replay = sys.argv[1]
     tmp = tempfile.mkdtemp(prefix="rtbi_test_")
     run_dir = os.path.join(tmp, "run")
